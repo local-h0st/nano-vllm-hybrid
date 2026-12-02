@@ -134,7 +134,11 @@ class Qwen35GatedDeltaNet(nn.Module):
             for qk_idx in range(self.num_qk_heads):
                 q_head = q[batch_idx, :, qk_idx, :]
                 k_head = k[batch_idx, :, qk_idx, :]  # head shape [seq_len, head_dim]
-                for v_idx in [2 * qk_idx, 2 * qk_idx + 1]:
+                how_many_v_heads_are_assigned_to_one_qk_head = self.num_v_heads // self.num_qk_heads
+                for v_idx in range(
+                    how_many_v_heads_are_assigned_to_one_qk_head * qk_idx,
+                    how_many_v_heads_are_assigned_to_one_qk_head * (qk_idx+1)
+                ):
                     v_head = v[batch_idx, :, v_idx, :]
                     for token_idx in range(seq_len):
                         q_vec = q_head[token_idx]
@@ -505,9 +509,9 @@ class Qwen35ForCausalLM(nn.Module):
     ) -> None:
         super().__init__()
         self.model = Qwen35TextModel(config)
-        self.lm_head = nn.Linear(config.vocab_size, config.hidden_size, bias=False)
+        self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
         if config.tie_word_embeddings:
-            self.lm_head.weight.data = self.model.embed_tokens.weight.data
+            self.lm_head.weight = self.model.embed_tokens.weight
 
     def forward(
         self,
@@ -525,56 +529,46 @@ class Qwen35ForCausalLM(nn.Module):
 
 
 
-def verify_structure():
-
+def verify_structure(repo_id="Qwen/Qwen3.5-9B"):
     import json
     from huggingface_hub import hf_hub_download
 
-    config = AutoConfig.from_pretrained("Qwen/Qwen3.5-9B")
+    config = AutoConfig.from_pretrained(repo_id)
     text_config = config.text_config
 
     index_path = hf_hub_download(
-        repo_id="Qwen/Qwen3.5-9B",
+        repo_id=repo_id,
         filename="model.safetensors.index.json",
     )
 
     with open(index_path, "r") as f:
         weight_map = json.load(f)["weight_map"]
-
-    for name in weight_map:
-        print(name)
-
+        for name in weight_map:
+            print(name)
 
     with torch.device("meta"):
         model = Qwen35ForCausalLM(text_config)
-
         for name, param in model.named_parameters():
             print(name, param.shape, param.device)
 
         model_names = set(dict(model.named_parameters()))
-
         checkpoint_names = {
             name.replace("model.language_model.", "model.", 1)
             for name in weight_map
             if not name.startswith(("model.visual.", "mtp."))
         }
-
         print("Missing:", model_names - checkpoint_names)
         print("Unexpected:", checkpoint_names - model_names)
 
 
-def download_weight():
-    from huggingface_hub import snapshot_download
 
+def download_weight(repo_id="Qwen/Qwen3.5-9B"):
+    from huggingface_hub import snapshot_download
     model_path = snapshot_download(
-        repo_id="Qwen/Qwen3.5-9B",
+        repo_id=repo_id,
         allow_patterns=["*.safetensors", "*.json"],
     )
-
     print(model_path)
 
-
-
 if __name__ == "__main__":
-    verify_structure()
-    download_weight()
+    verify_structure(repo_id="Qwen/Qwen3.5-2B")
