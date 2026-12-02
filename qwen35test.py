@@ -1,10 +1,21 @@
+import os
+
 import torch
+from click import prompt
 from huggingface_hub import snapshot_download
-from transformers import AutoConfig
+from transformers import AutoConfig, AutoTokenizer, SentencePieceBackend, TokenizersBackend
+
+from nanovllm import SamplingParams
 from nanovllm.models.qwen3_5 import Qwen35ForCausalLM
 from nanovllm.utils.loader import load_model_qwen35
+from nanovllm.llm import LLM
+from nanovllm.utils.context import set_context, get_context, reset_context
+from transformers import AutoTokenizer
 
-if __name__ == "__main__":
+
+
+
+def load_weight():
     model_path = snapshot_download(
         repo_id="Qwen/Qwen3.5-2B",
         allow_patterns=["*.safetensors", "*.json"],
@@ -23,5 +34,49 @@ if __name__ == "__main__":
         )
         load_model_qwen35(model, model_path)
         model.eval()
-
         print("Weight loading completed!")
+        return model
+
+
+@torch.inference_mode() # close auto grad
+def main():
+    # noinspection PyNoneFunctionAssignment
+    tokenizer = AutoTokenizer.from_pretrained(
+        pretrained_model_name_or_path="Qwen/Qwen3.5-2B",
+        local_files_only=True,
+    )
+    model = load_weight()
+    # noinspection PyCallingNonCallable
+    input_ids = tokenizer(
+        "我手搓的 qwen3.5实现和 Transformer 官方的实现 prefill logits 分布一致了，好爽！",
+        return_tensors="pt",
+    ).input_ids.to("cuda:0")
+    print(input_ids.shape)
+    seq_len = input_ids.shape[1]
+    cu_seq_lens = torch.tensor(
+        [0, seq_len],
+        dtype=torch.int32,
+        device=input_ids.device,
+    )
+
+    set_context(
+        is_prefill=True,
+        cu_seqlens_q=cu_seq_lens,
+        cu_seqlens_k=cu_seq_lens,
+        max_seqlen_q=seq_len,
+        max_seqlen_k=seq_len,
+    )
+    position_ids = torch.arange(seq_len, device=input_ids.device).unsqueeze(0)
+
+    hidden_states = model(input_ids=input_ids, position_ids=position_ids)
+    logits = model.compute_logits(hidden_states)
+    print(logits.shape)
+
+    values, indices = logits.topk(10, dim=-1)
+    for value, idx in zip(values[0], indices[0]):
+        token = tokenizer.decode([idx.item()])
+        print(idx.item(), repr(token), value.item())
+
+
+if __name__ == "__main__":
+    main()
