@@ -2,12 +2,9 @@ import torch
 from torch import nn
 import torch.nn.functional as F
 from transformers.activations import ACT2FN
-from transformers.models.qwen3_5.modular_qwen3_5 import Qwen3_5TextConfig
 from collections.abc import Callable
 from nanovllm.layers.attention import Attention
 from transformers import AutoConfig, Qwen3_5TextConfig, ROPE_INIT_FUNCTIONS, dynamic_rope_update
-
-from nanovllm.layers.embed_head import ParallelLMHead
 
 
 # gated delta net
@@ -533,7 +530,8 @@ def verify_structure():
     import json
     from huggingface_hub import hf_hub_download
 
-
+    config = AutoConfig.from_pretrained("Qwen/Qwen3.5-9B")
+    text_config = config.text_config
 
     index_path = hf_hub_download(
         repo_id="Qwen/Qwen3.5-9B",
@@ -578,7 +576,5 @@ def download_weight():
 
 
 if __name__ == "__main__":
-    config = AutoConfig.from_pretrained("Qwen/Qwen3.5-9B")
-    text_config = config.text_config
     verify_structure()
     download_weight()
