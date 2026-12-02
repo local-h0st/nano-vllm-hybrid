@@ -26,3 +26,19 @@ def load_model(model: nn.Module, path: str):
                     param = model.get_parameter(weight_name)
                     weight_loader = getattr(param, "weight_loader", default_weight_loader)
                     weight_loader(param, f.get_tensor(weight_name))
+
+
+def load_model_qwen35(model: nn.Module, path: str):
+    for file in glob(os.path.join(path, "*.safetensors")):
+        with safe_open(file, "pt", "cpu") as f:
+            for weight_name in f.keys():
+                # Skip vision and MTP weights
+                if weight_name.startswith(("model.visual.", "mtp.")):
+                    continue
+                # Map checkpoint name to model parameter name
+                param_name = weight_name.replace(
+                    "model.language_model.", "model.", 1
+                )
+                param = model.get_parameter(param_name)
+                default_weight_loader(param, f.get_tensor(weight_name))
+
