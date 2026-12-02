@@ -97,7 +97,7 @@ class Qwen35GatedDeltaNet(nn.Module):
 
         qkv = F.silu(qkv).transpose(-1, -2)
 
-        q, k, v = qkv.split([self.qk_size, self.qk_size, self.v_size], dim=-1)
+        q, k, v = qkv.float().split([self.qk_size, self.qk_size, self.v_size], dim=-1)
         q = q.unflatten(-1, (self.num_qk_heads, self.head_dim))
         k = k.unflatten(-1, (self.num_qk_heads, self.head_dim))
         v = v.unflatten(-1, (self.num_v_heads, self.head_dim))
@@ -161,7 +161,7 @@ class Qwen35GatedDeltaNet(nn.Module):
         core_attn_out = core_attn_out.reshape(-1, self.head_dim)
         core_attn_out = self.norm(core_attn_out, z).reshape(batch_size, seq_len, -1)
 
-        output = self.out_proj(core_attn_out)
+        output = self.out_proj(core_attn_out.to(hidden_states.dtype))
         return output
 
 
