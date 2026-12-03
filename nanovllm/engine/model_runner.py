@@ -8,8 +8,10 @@ from nanovllm.config import Config
 from nanovllm.engine.sequence import Sequence
 from nanovllm.models.qwen3 import Qwen3ForCausalLM
 from nanovllm.layers.sampler import Sampler
+from nanovllm.models.qwen3_5 import Qwen35ForCausalLM
 from nanovllm.utils.context import set_context, get_context, reset_context
-from nanovllm.utils.loader import load_model
+from nanovllm.utils.loader import load_model, load_model_qwen3_5
+from loguru import logger
 
 
 class ModelRunner:
@@ -28,8 +30,14 @@ class ModelRunner:
         default_dtype = torch.get_default_dtype()
         torch.set_default_dtype(hf_config.dtype)
         torch.set_default_device("cuda")
-        self.model = Qwen3ForCausalLM(hf_config)
-        load_model(self.model, config.model)
+        if self.config.hf_config.model_type == "qwen3":
+            self.model = Qwen3ForCausalLM(hf_config)
+            load_model(self.model, config.model)
+        elif self.config.hf_config.model_type == "qwen3_5_text":
+            self.model = Qwen35ForCausalLM(hf_config)
+            load_model_qwen3_5(self.model, config.model)
+        else:
+            raise f"unsupported model type {self.config.hf_config.model_type}"
         self.sampler = Sampler()
         self.warmup_model()
         self.allocate_kv_cache()
@@ -99,6 +107,7 @@ class ModelRunner:
             seq.num_scheduled_tokens = seq_len
         self.run(seqs, True)
         torch.cuda.empty_cache()
+        logger.info("warm up model successfully.")
 
     def allocate_kv_cache(self):
         config = self.config
@@ -213,6 +222,7 @@ class ModelRunner:
 
     def run(self, seqs: list[Sequence], is_prefill: bool) -> list[int]:
         input_ids, positions = self.prepare_prefill(seqs) if is_prefill else self.prepare_decode(seqs)
+        logger.info(f"input_ids.shape: {input_ids.shape}")
         temperatures = self.prepare_sample(seqs) if self.rank == 0 else None
         logits = self.run_model(input_ids, positions, is_prefill)
         token_ids = self.sampler(logits, temperatures).tolist() if self.rank == 0 else None

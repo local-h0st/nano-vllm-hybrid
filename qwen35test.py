@@ -7,7 +7,7 @@ from transformers import AutoConfig, AutoTokenizer, SentencePieceBackend, Tokeni
 
 from nanovllm import SamplingParams
 from nanovllm.models.qwen3_5 import Qwen35ForCausalLM
-from nanovllm.utils.loader import load_model_qwen35
+from nanovllm.utils.loader import load_model_qwen3_5
 from nanovllm.llm import LLM
 from nanovllm.utils.context import set_context, get_context, reset_context
 from transformers import AutoTokenizer
@@ -32,14 +32,14 @@ def load_weight():
             torch.cuda.memory_allocated() / 1024 ** 3,
             "GiB"
         )
-        load_model_qwen35(model, model_path)
+        load_model_qwen3_5(model, model_path)
         model.eval()
         print("Weight loading completed!")
         return model
 
 
 @torch.inference_mode() # close auto grad
-def main():
+def prefill_forward_test():
     # noinspection PyNoneFunctionAssignment
     tokenizer = AutoTokenizer.from_pretrained(
         pretrained_model_name_or_path="Qwen/Qwen3.5-2B",
@@ -79,4 +79,38 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    # noinspection PyNoneFunctionAssignment
+    tokenizer = AutoTokenizer.from_pretrained(
+        pretrained_model_name_or_path="Qwen/Qwen3.5-2B",
+        local_files_only=True,
+    )
+    model_path = snapshot_download(
+        repo_id="Qwen/Qwen3.5-2B",
+        allow_patterns=["*.safetensors", "*.json"],
+        local_files_only=True,
+    )
+
+    llm = LLM(
+        model_path,
+        enforce_eager = True,
+        max_num_batched_tokens = 128,
+        max_num_seqs = 4,
+        max_model_len = 32,
+    )
+
+    sampling_params = SamplingParams(
+        temperature=0.01,
+        max_tokens=1,
+    )
+
+    prompts = [
+        "你是谁？",
+        "Introduce the difference between deepseek and qwen."
+    ]
+
+    outputs = llm.generate(
+        prompts=prompts,
+        sampling_params=sampling_params,
+    )
+
+    print(outputs)

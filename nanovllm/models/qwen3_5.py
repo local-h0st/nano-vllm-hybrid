@@ -1,10 +1,12 @@
+import loguru
 import torch
 from torch import nn
 import torch.nn.functional as F
 from transformers.activations import ACT2FN
 from collections.abc import Callable
 from nanovllm.layers.attention import Attention
-from transformers import AutoConfig, Qwen3_5TextConfig, ROPE_INIT_FUNCTIONS, dynamic_rope_update
+from transformers import AutoConfig, Qwen3_5TextConfig, ROPE_INIT_FUNCTIONS, dynamic_rope_update, AutoTokenizer
+from nanovllm.utils.context import get_context
 
 
 # gated delta net
@@ -53,7 +55,8 @@ class Qwen35GatedDeltaNet(nn.Module):
 
         # components
         self.in_proj_qkv = nn.Linear(self.hidden_size, 2 * self.qk_size + self.v_size, bias=False)
-        self.in_proj_a = nn.Linear(self.hidden_size, self.num_v_heads, bias=False)  # a and b are used to control different value heads' memory state
+        # a and b are used to control different value heads' memory state
+        self.in_proj_a = nn.Linear(self.hidden_size, self.num_v_heads, bias=False)
         self.in_proj_b = nn.Linear(self.hidden_size, self.num_v_heads, bias=False)
         self.in_proj_z = nn.Linear(self.hidden_size, self.v_size, bias=False)
 
@@ -83,44 +86,22 @@ class Qwen35GatedDeltaNet(nn.Module):
             self,
             hidden_states: torch.Tensor,
     ) -> torch.Tensor:
-        batch_size, seq_len, _ = hidden_states.shape
+        context = get_context()
+        batch_size = len(context.cu_seqlens_q) - 1
+        t_len, _ = hidden_states.shape
 
         qkv = self.in_proj_qkv(hidden_states)
-        if self._recurrent_state_cache is None: # prefill
-            self._conv1d_cache = qkv[:, -3:, :]
-            qkv = self.conv1d(qkv.transpose(-1, -2))[..., : seq_len]  # qkv [b, h, s]
-        else:
-            history_len = self._conv1d_cache.size(1)
-            window = torch.cat([self._conv1d_cache, qkv], dim=1)
-            self._conv1d_cache = window[:, -3:, :]
-            qkv = self.conv1d(window.transpose(-1, -2))[..., : history_len + seq_len][..., -1:]
+        if context.is_prefill: # prefill
+            temp_qkv = []
+            for batch_idx in range(batch_size):
+                seq_start = context.cu_seqlens_q[batch_idx]
+                seq_end = context.cu_seqlens_q[batch_idx + 1]
+                seq_len = seq_end - seq_start
+                seq_qkv = qkv[seq_start:seq_end]
+                seq_qkv = self.conv1d(seq_qkv.transpose(-1, -2))[..., : seq_len]  # [h, seq_len]
+                temp_qkv.append(seq_qkv)
+            qkv = torch.cat(temp_qkv, dim=-1)   # [h, t]
 
-        qkv = F.silu(qkv).transpose(-1, -2)
-
-        q, k, v = qkv.float().split([self.qk_size, self.qk_size, self.v_size], dim=-1)
-        q = q.unflatten(-1, (self.num_qk_heads, self.head_dim))
-        k = k.unflatten(-1, (self.num_qk_heads, self.head_dim))
-        v = v.unflatten(-1, (self.num_v_heads, self.head_dim))
-        q = l2norm(q, dim=-1, eps=1e-6)  / (self.head_dim ** 0.5)   # qwen 的实现是这样的
-        k = l2norm(k, dim=-1, eps=1e-6)
-
-        a = self.in_proj_a(hidden_states)   # [b, s, num_v_heads]
-        b = self.in_proj_b(hidden_states).sigmoid()
-
-        rate = self.A_log.float().exp()           # 每个 V 头学到的衰减速率 [num_v_heads]
-        step = F.softplus(a.float() + self.dt_bias)  # 当前 token 的衰减步长 [b, s, num_v_heads]
-        g = -rate * step    # shape [b, s, num_v_heads]
-
-        core_attn_out = torch.zeros(
-            batch_size,
-            seq_len,
-            self.num_v_heads,
-            self.head_dim,
-            device=hidden_states.device,
-            dtype=torch.float32,
-        )
-
-        if self._recurrent_state_cache is None:         # prefill only
             self._recurrent_state_cache = torch.zeros(
                 batch_size,
                 self.num_v_heads,
@@ -129,25 +110,55 @@ class Qwen35GatedDeltaNet(nn.Module):
                 device=hidden_states.device,
                 dtype=torch.float32,
             )
+        else:
+            raise "decode unfinished."
 
+        qkv = F.silu(qkv).transpose(-1, -2) # [t, h]
+        q, k, v = qkv.float().split([self.qk_size, self.qk_size, self.v_size], dim=-1)
+        q = q.unflatten(-1, (self.num_qk_heads, self.head_dim))
+        k = k.unflatten(-1, (self.num_qk_heads, self.head_dim))
+        v = v.unflatten(-1, (self.num_v_heads, self.head_dim))
+        q = l2norm(q, dim=-1, eps=1e-6)  / (self.head_dim ** 0.5)   # qwen 的实现是这样的
+        k = l2norm(k, dim=-1, eps=1e-6)
+
+        a = self.in_proj_a(hidden_states)   # [t, num_v_heads]
+        b = self.in_proj_b(hidden_states).sigmoid()
+
+        rate = self.A_log.float().exp()           # 每个 V 头学到的衰减速率 [num_v_heads]
+        step = F.softplus(a.float() + self.dt_bias)  # 当前 token 的衰减步长 [b, s, num_v_heads]
+        g = -rate * step    # shape [t, num_v_heads]
+
+
+        core_attn_out = torch.zeros(
+            t_len,
+            self.num_v_heads,
+            self.head_dim,
+            device=hidden_states.device,
+            dtype=torch.float32,
+        )
+
+        # q, k, v shape [t, heads, head_dim]
         for batch_idx in range(batch_size):
+            seq_start = context.cu_seqlens_q[batch_idx]
+            seq_end = context.cu_seqlens_q[batch_idx + 1]
+            seq_len = seq_end - seq_start
             for qk_idx in range(self.num_qk_heads):
-                q_head = q[batch_idx, :, qk_idx, :]
-                k_head = k[batch_idx, :, qk_idx, :]  # head shape [seq_len, head_dim]
+                q_head = q[seq_start:seq_end, qk_idx, :]
+                k_head = k[seq_start:seq_end, qk_idx, :]  # head shape [seq_len, head_dim]
                 how_many_v_heads_are_assigned_to_one_qk_head = self.num_v_heads // self.num_qk_heads
                 for v_idx in range(
                     how_many_v_heads_are_assigned_to_one_qk_head * qk_idx,
                     how_many_v_heads_are_assigned_to_one_qk_head * (qk_idx+1)
                 ):
-                    v_head = v[batch_idx, :, v_idx, :]
+                    v_head = v[seq_start:seq_end, v_idx, :]
                     for token_idx in range(seq_len):
                         q_vec = q_head[token_idx]
                         k_vec = k_head[token_idx] # shape [head_dim]
                         v_vec = v_head[token_idx]
 
                         last_recurrent_state = self._recurrent_state_cache[batch_idx, v_idx]
-                        decay = g[batch_idx, token_idx, v_idx]
-                        beta = b[batch_idx, token_idx, v_idx]
+                        decay = g[seq_start + token_idx, v_idx]
+                        beta = b[seq_start + token_idx, v_idx]
 
                         last_recurrent_state = last_recurrent_state * decay.exp()
                         kv_mem = k_vec @ last_recurrent_state
@@ -155,11 +166,11 @@ class Qwen35GatedDeltaNet(nn.Module):
                         last_recurrent_state += torch.outer(k_vec, delta)
 
                         self._recurrent_state_cache[batch_idx, v_idx] = last_recurrent_state
-                        core_attn_out[batch_idx, token_idx, v_idx] = q_vec @ last_recurrent_state
+                        core_attn_out[seq_start + token_idx, v_idx] = q_vec @ last_recurrent_state
 
         z = self.in_proj_z(hidden_states).reshape(-1, self.head_dim)
         core_attn_out = core_attn_out.reshape(-1, self.head_dim)
-        core_attn_out = self.norm(core_attn_out, z).reshape(batch_size, seq_len, -1)
+        core_attn_out = self.norm(core_attn_out, z).reshape(t_len, -1)
 
         output = self.out_proj(core_attn_out.to(hidden_states.dtype))
         return output
@@ -194,11 +205,12 @@ def rotate_half(x):
 
 
 def apply_rotary_pos_emb(q, k, cos, sin, unsqueeze_dim=1):
-    cos = cos.unsqueeze(unsqueeze_dim)
+    # input q, k shape [t, heads, head_dim]
+    cos = cos.unsqueeze(unsqueeze_dim)  # shape [t, 1, 64]
     sin = sin.unsqueeze(unsqueeze_dim)
 
     # Keep half or full tensor for later concatenation
-    rotary_dim = cos.shape[-1]
+    rotary_dim = cos.shape[-1] # 64
     q_rot, q_pass = q[..., :rotary_dim], q[..., rotary_dim:]
     k_rot, k_pass = k[..., :rotary_dim], k[..., rotary_dim:]
 
@@ -263,26 +275,23 @@ class Qwen35Attention(nn.Module):
         hidden_states: torch.Tensor,
         position_embeddings: tuple[torch.Tensor, torch.Tensor],
     ) -> torch.Tensor:
-        input_shape = hidden_states.shape[:-1] # [b, s]
-        hidden_shape = (*input_shape, -1, self.head_dim) # [b, s, num_xx_heads, head_dim]
+        input_shape = hidden_states.shape[:-1] # hidden_states.shape: list[t, h]
+        hidden_shape = (*input_shape, -1, self.head_dim) # [t, num_xx_heads, head_dim]
 
         query_states, gate = torch.chunk(
-            self.q_proj(hidden_states).view(*input_shape, -1, self.head_dim * 2), 2, dim=-1
+            self.q_proj(hidden_states).view(*input_shape, -1, self.head_dim * 2),
+            chunks=2,
+            dim=-1
         )
-        gate = gate.reshape(*input_shape, -1)   # [b, s, num_q_heads * head_dim]
+        gate = gate.reshape(*input_shape, -1)   # [t, num_q_heads * head_dim]
 
-        query_states = self.q_norm(query_states.view(hidden_shape)).transpose(1, 2) # [b, num_q_heads, s, head_dim]
-        key_states = self.k_norm(self.k_proj(hidden_states).view(hidden_shape)).transpose(1, 2) # [b, num_kv_heads, s, head_dim]
-        value_states = self.v_proj(hidden_states).view(hidden_shape).transpose(1, 2)    # [b, num_kv_heads, s, head_dim]
-
+        query_states = self.q_norm(query_states.view(hidden_shape)) # [t, num_q_heads, head_dim]
+        key_states = self.k_norm(self.k_proj(hidden_states).view(hidden_shape)) # [t, num_kv_heads, head_dim]
         cos, sin = position_embeddings
         query_states, key_states = apply_rotary_pos_emb(query_states, key_states, cos, sin)
+        value_states = self.v_proj(hidden_states).view(hidden_shape)  # [t, num_kv_heads, head_dim]
 
-        attn_output = self.attn(
-            query_states.transpose(1, 2).reshape(-1, self.num_q_heads, self.head_dim),
-            key_states.transpose(1, 2).reshape(-1, self.num_kv_heads, self.head_dim),
-            value_states.transpose(1, 2).reshape(-1, self.num_kv_heads, self.head_dim),
-        )
+        attn_output = self.attn(query_states, key_states, value_states)
         attn_output = attn_output.reshape(*input_shape, -1).contiguous()
         attn_output = attn_output * torch.sigmoid(gate)
 
@@ -386,7 +395,7 @@ class Qwen35DecoderBlock(nn.Module):
 
 
 
-# Rotate Embeddings, copy from HG/transformers/models/qwen3_5/modeling_qwen3_5.py
+# Rotate Embeddings, copied from HG/transformers/models/qwen3_5/modeling_qwen3_5.py
 
 class Qwen3_5TextRotaryEmbedding(nn.Module):
     def __init__(self, config: Qwen3_5TextConfig):
@@ -430,32 +439,20 @@ class Qwen3_5TextRotaryEmbedding(nn.Module):
         return inv_freq.to(device), attention_factor
 
     @dynamic_rope_update
-    def forward(self, x, position_ids):
-        # In contrast to other models, Qwen3_5Text has different position ids for the grids
-        # So position_ids is broadcast to (3, bs, positions) and freqs has shape (3, bs, positions, dim // 2)
-        position_ids = position_ids.expand(3, -1, -1)
-        freqs = position_ids[..., None].float() * self.inv_freq.to(device=x.device, dtype=torch.float)
+    def forward(self, x, position_ids): # modified, only support text, no more MRoPE
+        # in nanovllm, packed sequences, so position_ids.shape is [T]: [0, 1, 2, 3, ...., T-1]
+        # position_ids[..., None] adds a new dim: [[0], [1], [2], ...., [T-1]], packed seq also can support.
+        freqs = position_ids[..., None].float() * self.inv_freq.to(device=x.device, dtype=torch.float)  # [T, 1] * [32] -> [T, 32], token position t has 32 angle for 32 pair vec to rotate.
         cos = freqs.cos() * self.attention_scaling
         sin = freqs.sin() * self.attention_scaling
 
-        sin = self.recomposition_frequencies(sin)
-        cos = self.recomposition_frequencies(cos)
+        sin = torch.cat((sin, sin), dim=-1)
+        cos = torch.cat((cos, cos), dim=-1)
         return cos.to(dtype=x.dtype), sin.to(dtype=x.dtype)
 
-    def recomposition_frequencies(self, freq):
-        """
-        Recompose the frequencies into the final spatial layout used per each grid.
-        """
-        freqs_thw = freq[0]  # just overwrite the first dimension T
-        for dim, offset in enumerate((1, 2), start=1):  # H, W
-            length = self.mrope_section[dim] * 3
-            idx = slice(offset, length, 3)
-            freqs_thw[..., idx] = freq[dim, ..., idx]
-        return torch.cat((freqs_thw, freqs_thw), dim=-1)
 
 
 # Model
-
 
 class Qwen35TextModel(nn.Module):
     def __init__(
@@ -524,7 +521,27 @@ class Qwen35ForCausalLM(nn.Module):
         self,
         hidden_states: torch.Tensor,
     ) -> torch.Tensor:
-        return self.lm_head(hidden_states[:, -1, :])
+        # example qwen3 用的是并行的 class，这里用最普通的 nn.Linear
+        context = get_context()
+        if context.is_prefill:
+            last_indices = context.cu_seqlens_q[1:] -1
+            hidden_states = hidden_states[last_indices]
+
+        logits = self.lm_head(hidden_states)
+
+        print(logits.shape)
+        tokenizer = AutoTokenizer.from_pretrained(
+            pretrained_model_name_or_path="Qwen/Qwen3.5-2B",
+            local_files_only=True,
+        )
+        for seq_logits in logits:
+            values, indices = seq_logits.topk(10, dim=-1)
+            for value, idx in zip(values, indices):
+                token = tokenizer.decode([idx.item()])
+                print(idx.item(), repr(token), value.item())
+
+
+        return logits
 
 
 

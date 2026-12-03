@@ -16,7 +16,7 @@ model = AutoModelForCausalLM.from_pretrained(
 
 model.eval()
 
-prompt = "我手搓的 qwen3.5实现和 Transformer 官方的实现 prefill logits 分布一致了，好爽！"
+prompt = "Introduce the difference between deepseek and qwen."
 
 input_ids = tokenizer(
     prompt,
