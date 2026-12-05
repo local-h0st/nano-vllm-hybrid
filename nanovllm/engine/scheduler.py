@@ -3,6 +3,7 @@ from collections import deque
 from nanovllm.config import Config
 from nanovllm.engine.sequence import Sequence, SequenceStatus
 from nanovllm.engine.block_manager import BlockManager
+from nanovllm.engine.slot_manager import SlotManager
 
 
 class Scheduler:
@@ -13,6 +14,7 @@ class Scheduler:
         self.eos = config.eos
         self.block_size = config.kvcache_block_size
         self.block_manager = BlockManager(config.num_kvcache_blocks, config.kvcache_block_size)
+        self.slot_manager = SlotManager(config.num_delta_net_cache_slots) if config.hf_config.model_type=="qwen3_5_text" else None
         self.waiting: deque[Sequence] = deque()
         self.running: deque[Sequence] = deque()
 
@@ -33,6 +35,10 @@ class Scheduler:
             if remaining == 0:
                 break
             if not seq.block_table:
+                if self.slot_manager:   # models that have liner attention
+                    assert seq.delta_net_cache_slot_id == -1
+                    if not self.slot_manager.can_allocate():
+                        break
                 num_cached_blocks = self.block_manager.can_allocate(seq)
                 if num_cached_blocks == -1:
                     break
@@ -43,6 +49,8 @@ class Scheduler:
                 break
             if not seq.block_table:
                 self.block_manager.allocate(seq, num_cached_blocks)
+                if self.slot_manager:
+                    self.slot_manager.allocate_slot(seq)
             seq.num_scheduled_tokens = min(num_tokens, remaining)
             num_batched_tokens += seq.num_scheduled_tokens
             if seq.num_cached_tokens + seq.num_scheduled_tokens == seq.num_tokens:

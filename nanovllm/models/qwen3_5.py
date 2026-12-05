@@ -4,6 +4,9 @@ from torch import nn
 import torch.nn.functional as F
 from transformers.activations import ACT2FN
 from collections.abc import Callable
+
+from triton.language import tensor
+
 from nanovllm.layers.attention import Attention
 from transformers import AutoConfig, Qwen3_5TextConfig, ROPE_INIT_FUNCTIONS, dynamic_rope_update, AutoTokenizer
 from nanovllm.utils.context import get_context
@@ -74,20 +77,27 @@ class Qwen35GatedDeltaNet(nn.Module):
         self.A_log = nn.Parameter(torch.log(A))
         self.dt_bias = nn.Parameter(torch.ones(self.num_v_heads))
 
-        self._recurrent_state_cache = None
-        self._conv1d_cache = None
 
         self.norm = Qwen35RMSNormGated(self.head_dim)
         self.out_proj = nn.Linear(self.v_size, self.hidden_size, bias=False)
 
+        self.conv1d_cache = None
+        self.recurrent_state_cache = None
 
 
     def forward(
             self,
             hidden_states: torch.Tensor,
     ) -> torch.Tensor:
+        assert self.conv1d_cache is not None
+        assert self.recurrent_state_cache is not None
         context = get_context()
-        batch_size = len(context.cu_seqlens_q) - 1
+        delta_net_cache_slot_ids = context.delta_net_cache_slot_ids
+
+        if context.is_prefill:
+            batch_size = len(context.cu_seqlens_q) - 1
+        else:
+            batch_size = hidden_states.shape[0]
         t_len, _ = hidden_states.shape
 
         qkv = self.in_proj_qkv(hidden_states)
@@ -101,16 +111,8 @@ class Qwen35GatedDeltaNet(nn.Module):
                 seq_qkv = self.conv1d(seq_qkv.transpose(-1, -2))[..., : seq_len]  # [h, seq_len]
                 temp_qkv.append(seq_qkv)
             qkv = torch.cat(temp_qkv, dim=-1)   # [h, t]
-
-            self._recurrent_state_cache = torch.zeros(
-                batch_size,
-                self.num_v_heads,
-                self.head_dim,
-                self.head_dim,
-                device=hidden_states.device,
-                dtype=torch.float32,
-            )
         else:
+            # TODO 绑定卷积窗口和状态矩阵到 seq，和 kv block 一样分配
             raise "decode unfinished."
 
         qkv = F.silu(qkv).transpose(-1, -2) # [t, h]
@@ -139,6 +141,10 @@ class Qwen35GatedDeltaNet(nn.Module):
 
         # q, k, v shape [t, heads, head_dim]
         for batch_idx in range(batch_size):
+            if len(delta_net_cache_slot_ids) == 0:    # warmup
+                delta_net_cache_slot_id = 0
+            else:
+                delta_net_cache_slot_id = delta_net_cache_slot_ids[batch_idx]
             seq_start = context.cu_seqlens_q[batch_idx]
             seq_end = context.cu_seqlens_q[batch_idx + 1]
             seq_len = seq_end - seq_start
@@ -156,7 +162,7 @@ class Qwen35GatedDeltaNet(nn.Module):
                         k_vec = k_head[token_idx] # shape [head_dim]
                         v_vec = v_head[token_idx]
 
-                        last_recurrent_state = self._recurrent_state_cache[batch_idx, v_idx]
+                        last_recurrent_state = self.recurrent_state_cache[delta_net_cache_slot_id, v_idx]
                         decay = g[seq_start + token_idx, v_idx]
                         beta = b[seq_start + token_idx, v_idx]
 
@@ -165,7 +171,7 @@ class Qwen35GatedDeltaNet(nn.Module):
                         delta = (v_vec - kv_mem) * beta
                         last_recurrent_state += torch.outer(k_vec, delta)
 
-                        self._recurrent_state_cache[batch_idx, v_idx] = last_recurrent_state
+                        self.recurrent_state_cache[delta_net_cache_slot_id, v_idx] = last_recurrent_state
                         core_attn_out[seq_start + token_idx, v_idx] = q_vec @ last_recurrent_state
 
         z = self.in_proj_z(hidden_states).reshape(-1, self.head_dim)

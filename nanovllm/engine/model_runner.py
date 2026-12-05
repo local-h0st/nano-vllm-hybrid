@@ -39,6 +39,7 @@ class ModelRunner:
         else:
             raise f"unsupported model type {self.config.hf_config.model_type}"
         self.sampler = Sampler()
+        self.allocate_delta_net_cache() # must before warmup model and allocate kv cache
         self.warmup_model()
         self.allocate_kv_cache()
         if not self.enforce_eager:
@@ -109,6 +110,50 @@ class ModelRunner:
         torch.cuda.empty_cache()
         logger.info("warm up model successfully.")
 
+    def allocate_delta_net_cache(self):
+        # kv cache 要缩减一点，分给 delta_net_cache，我只要先 allocate_delta_net_cache，再 allocate kv cache 就行了，代码都不用改
+        config = self.config
+        hf_config = config.hf_config
+        print(config)
+
+        num_delta_net_layers = hf_config.layer_types.count("linear_attention")
+        max_num_seqs = config.max_num_seqs
+
+        linear_num_key_heads = hf_config.linear_num_key_heads
+        linear_num_value_heads = hf_config.linear_num_value_heads
+        linear_key_head_dim = hf_config.linear_key_head_dim
+        linear_value_head_dim = hf_config.linear_value_head_dim
+
+        linear_conv_kernel_dim = hf_config.linear_conv_kernel_dim
+        qkv_size = 2 * linear_num_key_heads * linear_key_head_dim + linear_num_value_heads * linear_value_head_dim
+
+        config.num_delta_net_cache_slots = max_num_seqs
+        self.delta_net_cache = [
+            torch.empty(
+                num_delta_net_layers,
+                config.num_delta_net_cache_slots,
+                linear_conv_kernel_dim - 1,
+                qkv_size,
+                dtype=hf_config.dtype
+            ),
+            torch.empty(
+                num_delta_net_layers,
+                config.num_delta_net_cache_slots,
+                linear_num_value_heads,
+                linear_key_head_dim,
+                linear_value_head_dim,
+                dtype=torch.float32
+            ),
+        ]
+
+
+        layer_id = 0
+        for module in self.model.modules():
+            if hasattr(module, "conv1d_cache") and hasattr(module, "recurrent_state_cache"):
+                module.conv1d_cache = self.delta_net_cache[0][layer_id]
+                module.recurrent_state_cache = self.delta_net_cache[1][layer_id]
+                layer_id += 1
+
     def allocate_kv_cache(self):
         config = self.config
         hf_config = config.hf_config
@@ -118,10 +163,33 @@ class ModelRunner:
         current = torch.cuda.memory_stats()["allocated_bytes.all.current"]
         num_kv_heads = hf_config.num_key_value_heads // self.world_size
         head_dim = getattr(hf_config, "head_dim", hf_config.hidden_size // hf_config.num_attention_heads)
-        block_bytes = 2 * hf_config.num_hidden_layers * self.block_size * num_kv_heads * head_dim * hf_config.dtype.itemsize
+        if hf_config.model_type == "qwen3_5_text":
+            num_full_attn_layers = hf_config.layer_types.count("full_attention")
+        else:
+            num_full_attn_layers = hf_config.num_hidden_layers
+        block_bytes = 2 * num_full_attn_layers * self.block_size * num_kv_heads * head_dim * hf_config.dtype.itemsize
         config.num_kvcache_blocks = int(total * config.gpu_memory_utilization - used - peak + current) // block_bytes
+
+        # TODO 显存碎片问题导致 kv cache 可用的显存大大减少
+        # import dbg
+        # dbg.d(
+        #     num_kvcache_blocks=config.num_kvcache_blocks,
+        #     gpu_memory_utilization=config.gpu_memory_utilization,
+        #     block_bytes_MB=block_bytes / (1024 * 1024),
+        #     Status_MB=None,
+        #     total=total/(1024*1024),
+        #     used=used/(1024*1024),
+        #     peak=peak/(1024*1024),
+        #     current=current/(1024*1024),
+        #     torch_cuda_memory_reserved=torch.cuda.memory_reserved()/(1024*1024),
+        #     torch_cuda_memory_allocated=torch.cuda.memory_allocated()/(1024*1024),
+        #     memory_summary=torch.cuda.memory_summary()
+        # )
+
+
+
         assert config.num_kvcache_blocks > 0
-        self.kv_cache = torch.empty(2, hf_config.num_hidden_layers, config.num_kvcache_blocks, self.block_size, num_kv_heads, head_dim)
+        self.kv_cache = torch.empty(2, num_full_attn_layers, config.num_kvcache_blocks, self.block_size, num_kv_heads, head_dim)
         layer_id = 0
         for module in self.model.modules():
             if hasattr(module, "k_cache") and hasattr(module, "v_cache"):
@@ -144,6 +212,7 @@ class ModelRunner:
         max_seqlen_k = 0
         slot_mapping = []
         block_tables = None
+        delta_net_cache_slot_ids = []
         for seq in seqs:
             start = seq.num_cached_tokens
             seqlen_q = seq.num_scheduled_tokens
@@ -168,6 +237,11 @@ class ModelRunner:
                 else:
                     slot_end = seq.block_table[i] * self.block_size + end - i * self.block_size
                 slot_mapping.extend(range(slot_start, slot_end))
+            delta_net_cache_slot_ids.append(seq.delta_net_cache_slot_id)
+            if seq.delta_net_cache_slot_id != -1 and not seq.delta_net_cache_has_reset:
+                self.delta_net_cache[0][:, seq.delta_net_cache_slot_id, ...].zero_()
+                self.delta_net_cache[1][:, seq.delta_net_cache_slot_id, ...].zero_()
+                seq.delta_net_cache_has_reset = True
         if cu_seqlens_k[-1] > cu_seqlens_q[-1]:    # prefix cache
             block_tables = self.prepare_block_tables(seqs)
         input_ids = torch.tensor(input_ids, dtype=torch.int64, pin_memory=True).cuda(non_blocking=True)
@@ -175,7 +249,11 @@ class ModelRunner:
         cu_seqlens_q = torch.tensor(cu_seqlens_q, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
         cu_seqlens_k = torch.tensor(cu_seqlens_k, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
         slot_mapping = torch.tensor(slot_mapping, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
-        set_context(True, cu_seqlens_q, cu_seqlens_k, max_seqlen_q, max_seqlen_k, slot_mapping, None, block_tables)
+        if set(delta_net_cache_slot_ids) == (-1):
+            delta_net_cache_slot_ids = None
+        else:
+            delta_net_cache_slot_ids = torch.tensor(delta_net_cache_slot_ids, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
+        set_context(True, cu_seqlens_q, cu_seqlens_k, max_seqlen_q, max_seqlen_k, slot_mapping, None, block_tables, delta_net_cache_slot_ids)
         return input_ids, positions
 
     def prepare_decode(self, seqs: list[Sequence]):
