@@ -94,22 +94,27 @@ if __name__ == "__main__":
     llm = LLM(
         model_path,
         enforce_eager = True,
-        max_num_batched_tokens = 128,
+        max_num_batched_tokens = 64,
         max_num_seqs = 2,
         max_model_len = 32,
     )
 
     sampling_params = SamplingParams(
         temperature=0.01,
-        max_tokens=1000,
+        max_tokens=2,
         ignore_eos=False,
     )
 
     prompts = [
         "用一句话介绍你自己",
-        "Introduce the difference between deepseek and qwen, in less then 100 words.",
-        "列出 30 以内全部 prime.",
-        "角松敏生的香港街灯这首歌是属于 citypop 吗？",
+        # "Introduce the difference between deepseek and qwen, in less then 100 words.",
+        """
+        请帮我分析一下在本地部署大语言模型时，使用 4-bit 量化（如 AWQ 或 GPTQ）和 FP16/BF16 原生精度的主要权衡。
+        具体请从显存占用与推理吞吐量的变化、数学推理、代码生成和长文本指令遵循上的潜在精度损失，以及在消费级显卡上，
+        什么情况下应该优先选量化，什么情况下建议保留 BF16。请清晰作答，不要分点，结尾给出一条简短的选型建议。
+        """,
+        # "列出 30 以内全部 prime.",
+        # "角松敏生的香港街灯这首歌是属于 citypop 吗？",
     ]
     prompts = [
         tokenizer.apply_chat_template(

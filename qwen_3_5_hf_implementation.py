@@ -17,7 +17,11 @@ model = AutoModelForCausalLM.from_pretrained(
 
 model.eval()
 
-prompt = "用一句话介绍你自己"
+prompt ="""
+        请帮我分析一下在本地部署大语言模型时，使用 4-bit 量化（如 AWQ 或 GPTQ）和 FP16/BF16 原生精度的主要权衡。
+        具体请从显存占用与推理吞吐量的变化、数学推理、代码生成和长文本指令遵循上的潜在精度损失，以及在消费级显卡上，
+        什么情况下应该优先选量化，什么情况下建议保留 BF16。请清晰作答，不要分点，结尾给出一条简短的选型建议。
+        """
 prompt = tokenizer.apply_chat_template(
         [{"role": "user", "content": prompt}],
         tokenize=False,
@@ -46,6 +50,7 @@ while True:
             next_token = token
             next_token_id = idx.item()
             found = True
+        break
 
     if next_token_id == 248046:
         break

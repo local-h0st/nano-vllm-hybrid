@@ -94,48 +94,29 @@ class Qwen35GatedDeltaNet(nn.Module):
         context = get_context()
         delta_net_cache_slot_ids = context.delta_net_cache_slot_ids
         t_len, _ = hidden_states.shape
+        batch_size = len(context.cu_seqlens_q) - 1 if context.is_prefill else hidden_states.shape[0]
 
         qkv = self.in_proj_qkv(hidden_states)
-        temp_qkv = []
-        if context.is_prefill: # prefill
-            batch_size = len(context.cu_seqlens_q) - 1
-            for batch_idx in range(batch_size):
-                seq_start = context.cu_seqlens_q[batch_idx]
-                seq_end = context.cu_seqlens_q[batch_idx + 1]
-                seq_len = seq_end - seq_start
-                seq_qkv = qkv[seq_start:seq_end]
-                conv1d_cache_len = min(3, seq_len)
-                self.conv1d_cache[
-                    delta_net_cache_slot_ids[batch_idx],
-                    -conv1d_cache_len:
-                ] = seq_qkv[-conv1d_cache_len:] # 反正 model runner 在 prepare prefill 初始化的时候已经全部置为 0 了，不影响因果卷积
-                # TODO 感觉这样绑定 conv1d cache 的话 chunked prefill 会出问题
-                # TODO 感觉多维护一个变量指定从哪里开始读，然后 mod 3 循环是不是可以更优化一点性能？Ring Buffer 用 Triton 写吧
-                seq_qkv = self.conv1d(seq_qkv.transpose(-1, -2))[..., : seq_len]  # [h, seq_len]
-                temp_qkv.append(seq_qkv)
-        else:
-            batch_size = hidden_states.shape[0]
-            for batch_idx in range(batch_size):
-                seq_qkv = qkv[batch_idx:batch_idx + 1]  # shape [1, qkv_h]
-                seq_qkv = torch.cat(
-                    [
-                        self.conv1d_cache[delta_net_cache_slot_ids[batch_idx]],
-                        seq_qkv,
-                    ],
-                    dim=0,
-                )
-                self.conv1d_cache[
-                    delta_net_cache_slot_ids[batch_idx],
-                    -3:
-                ] = seq_qkv[-3:]
-                seq_qkv = F.conv1d(
-                    seq_qkv.transpose(-1, -2),
-                    self.conv1d.weight,
-                    padding=0,
-                    groups=self.conv1d.groups,
-                )
-                temp_qkv.append(seq_qkv)
 
+        temp_qkv = []
+        for batch_idx in range(batch_size):
+            seq_qkv = qkv[context.cu_seqlens_q[batch_idx] : context.cu_seqlens_q[batch_idx + 1]]\
+                if context.is_prefill else qkv[batch_idx : batch_idx + 1]   # shape [seq_len, qkv_h]
+            seq_qkv = torch.cat(
+                [
+                    self.conv1d_cache[delta_net_cache_slot_ids[batch_idx]],
+                    seq_qkv,
+                ],
+                dim=0,
+            )
+            self.conv1d_cache[delta_net_cache_slot_ids[batch_idx]] = seq_qkv[-3:]
+            seq_qkv = F.conv1d(
+                seq_qkv.transpose(-1, -2),
+                self.conv1d.weight,
+                padding=0,
+                groups=self.conv1d.groups,
+            )   # [h, seq_len] TODO 感觉多维护一个变量指定从哪里开始读，然后 mod 3 循环是不是可以更优化一点性能？Ring Buffer 用 Triton 写吧
+            temp_qkv.append(seq_qkv)
 
         qkv = torch.cat(temp_qkv, dim=-1)  # [h, t]
         qkv = F.silu(qkv).transpose(-1, -2) # [t, h]
@@ -602,7 +583,7 @@ class Qwen35ForCausalLM(nn.Module):
             hidden_states = hidden_states[last_indices]
 
         logits = self.lm_head(hidden_states)
-        # self.print_top_k(logits)
+        self.print_top_k(logits)
         return logits
 
 
