@@ -128,7 +128,12 @@ class Qwen35GatedDeltaNet(nn.Module):
                     delta_net_cache_slot_ids[batch_idx],
                     -3:
                 ] = seq_qkv[-3:]
-                seq_qkv = self.conv1d(seq_qkv.transpose(-1, -2))[..., -4:-3]  # [h, seq_len] TODO decode conv1d can be more simple
+                seq_qkv = F.conv1d(
+                    seq_qkv.transpose(-1, -2),
+                    self.conv1d.weight,
+                    padding=0,
+                    groups=self.conv1d.groups,
+                )
                 temp_qkv.append(seq_qkv)
 
 

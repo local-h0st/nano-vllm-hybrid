@@ -2,6 +2,8 @@ import inspect
 
 from loguru import logger
 
+_VERSION = 0
+
 def d(msg=None, **kwargs):
     frame = inspect.currentframe()
     caller_frame = frame.f_back if frame else None

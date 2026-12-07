@@ -13,6 +13,7 @@ from nanovllm.utils.context import set_context, get_context, reset_context
 from transformers import AutoTokenizer
 
 
+# TODO 如果 kv cache 抢占了，delta net 的状态会受影响吗？好像不会？思考一下
 
 
 def load_weight():
@@ -94,7 +95,7 @@ if __name__ == "__main__":
         model_path,
         enforce_eager = True,
         max_num_batched_tokens = 128,
-        max_num_seqs = 4,
+        max_num_seqs = 2,
         max_model_len = 32,
     )
 
@@ -106,7 +107,9 @@ if __name__ == "__main__":
 
     prompts = [
         "用一句话介绍你自己",
-        "Introduce the difference between deepseek and qwen, in less then 100 words."
+        "Introduce the difference between deepseek and qwen, in less then 100 words.",
+        "列出 30 以内全部 prime.",
+        "角松敏生的香港街灯这首歌是属于 citypop 吗？",
     ]
     prompts = [
         tokenizer.apply_chat_template(
