@@ -100,12 +100,21 @@ if __name__ == "__main__":
 
     sampling_params = SamplingParams(
         temperature=0.01,
-        max_tokens=1,
+        max_tokens=1000,
+        ignore_eos=False,
     )
 
     prompts = [
-        "你是谁？",
-        "Introduce the difference between deepseek and qwen."
+        "用一句话介绍你自己",
+        "Introduce the difference between deepseek and qwen, in less then 100 words."
+    ]
+    prompts = [
+        tokenizer.apply_chat_template(
+            [{"role": "user", "content": prompt}],
+            tokenize=False,
+            add_generation_prompt=True,
+        )
+        for prompt in prompts
     ]
 
     outputs = llm.generate(

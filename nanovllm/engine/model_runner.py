@@ -106,6 +106,7 @@ class ModelRunner:
         seqs = [Sequence([0] * seq_len) for _ in range(num_seqs)]
         for seq in seqs:
             seq.num_scheduled_tokens = seq_len
+            seq.delta_net_cache_slot_id = 0
         self.run(seqs, True)
         torch.cuda.empty_cache()
         logger.info("warm up model successfully.")
@@ -114,7 +115,6 @@ class ModelRunner:
         # kv cache 要缩减一点，分给 delta_net_cache，我只要先 allocate_delta_net_cache，再 allocate kv cache 就行了，代码都不用改
         config = self.config
         hf_config = config.hf_config
-        print(config)
 
         num_delta_net_layers = hf_config.layer_types.count("linear_attention")
         max_num_seqs = config.max_num_seqs
@@ -224,6 +224,11 @@ class ModelRunner:
             cu_seqlens_k.append(cu_seqlens_k[-1] + seqlen_k)
             max_seqlen_q = max(seqlen_q, max_seqlen_q)
             max_seqlen_k = max(seqlen_k, max_seqlen_k)
+            delta_net_cache_slot_ids.append(seq.delta_net_cache_slot_id)
+            if seq.delta_net_cache_slot_id != -1 and not seq.delta_net_cache_has_reset:
+                self.delta_net_cache[0][:, seq.delta_net_cache_slot_id, ...].zero_()
+                self.delta_net_cache[1][:, seq.delta_net_cache_slot_id, ...].zero_()
+                seq.delta_net_cache_has_reset = True
             if not seq.block_table:    # warmup
                 continue
             start_block = start // self.block_size
@@ -237,11 +242,6 @@ class ModelRunner:
                 else:
                     slot_end = seq.block_table[i] * self.block_size + end - i * self.block_size
                 slot_mapping.extend(range(slot_start, slot_end))
-            delta_net_cache_slot_ids.append(seq.delta_net_cache_slot_id)
-            if seq.delta_net_cache_slot_id != -1 and not seq.delta_net_cache_has_reset:
-                self.delta_net_cache[0][:, seq.delta_net_cache_slot_id, ...].zero_()
-                self.delta_net_cache[1][:, seq.delta_net_cache_slot_id, ...].zero_()
-                seq.delta_net_cache_has_reset = True
         if cu_seqlens_k[-1] > cu_seqlens_q[-1]:    # prefix cache
             block_tables = self.prepare_block_tables(seqs)
         input_ids = torch.tensor(input_ids, dtype=torch.int64, pin_memory=True).cuda(non_blocking=True)
@@ -261,17 +261,23 @@ class ModelRunner:
         positions = []
         slot_mapping = []
         context_lens = []
+        delta_net_cache_slot_ids = []
         for seq in seqs:
             input_ids.append(seq.last_token)
             positions.append(len(seq) - 1)
             context_lens.append(len(seq))
             slot_mapping.append(seq.block_table[-1] * self.block_size + seq.last_block_num_tokens  - 1)
+            delta_net_cache_slot_ids.append(seq.delta_net_cache_slot_id)
         input_ids = torch.tensor(input_ids, dtype=torch.int64, pin_memory=True).cuda(non_blocking=True)
         positions = torch.tensor(positions, dtype=torch.int64, pin_memory=True).cuda(non_blocking=True)
         slot_mapping = torch.tensor(slot_mapping, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
         context_lens = torch.tensor(context_lens, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
         block_tables = self.prepare_block_tables(seqs)
-        set_context(False, slot_mapping=slot_mapping, context_lens=context_lens, block_tables=block_tables)
+        if set(delta_net_cache_slot_ids) == (-1):
+            delta_net_cache_slot_ids = None
+        else:
+            delta_net_cache_slot_ids = torch.tensor(delta_net_cache_slot_ids, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
+        set_context(False, slot_mapping=slot_mapping, context_lens=context_lens, block_tables=block_tables, delta_net_cache_slot_ids=delta_net_cache_slot_ids)
         return input_ids, positions
 
     def prepare_sample(self, seqs: list[Sequence]):
@@ -300,7 +306,6 @@ class ModelRunner:
 
     def run(self, seqs: list[Sequence], is_prefill: bool) -> list[int]:
         input_ids, positions = self.prepare_prefill(seqs) if is_prefill else self.prepare_decode(seqs)
-        logger.info(f"input_ids.shape: {input_ids.shape}")
         temperatures = self.prepare_sample(seqs) if self.rank == 0 else None
         logits = self.run_model(input_ids, positions, is_prefill)
         token_ids = self.sampler(logits, temperatures).tolist() if self.rank == 0 else None

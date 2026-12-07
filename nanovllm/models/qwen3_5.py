@@ -93,28 +93,46 @@ class Qwen35GatedDeltaNet(nn.Module):
         assert self.recurrent_state_cache is not None
         context = get_context()
         delta_net_cache_slot_ids = context.delta_net_cache_slot_ids
-
-        if context.is_prefill:
-            batch_size = len(context.cu_seqlens_q) - 1
-        else:
-            batch_size = hidden_states.shape[0]
         t_len, _ = hidden_states.shape
 
         qkv = self.in_proj_qkv(hidden_states)
+        temp_qkv = []
         if context.is_prefill: # prefill
-            temp_qkv = []
+            batch_size = len(context.cu_seqlens_q) - 1
             for batch_idx in range(batch_size):
                 seq_start = context.cu_seqlens_q[batch_idx]
                 seq_end = context.cu_seqlens_q[batch_idx + 1]
                 seq_len = seq_end - seq_start
                 seq_qkv = qkv[seq_start:seq_end]
+                conv1d_cache_len = min(3, seq_len)
+                self.conv1d_cache[
+                    delta_net_cache_slot_ids[batch_idx],
+                    -conv1d_cache_len:
+                ] = seq_qkv[-conv1d_cache_len:] # 反正 model runner 在 prepare prefill 初始化的时候已经全部置为 0 了，不影响因果卷积
+                # TODO 感觉这样绑定 conv1d cache 的话 chunked prefill 会出问题
+                # TODO 感觉多维护一个变量指定从哪里开始读，然后 mod 3 循环是不是可以更优化一点性能？Ring Buffer 用 Triton 写吧
                 seq_qkv = self.conv1d(seq_qkv.transpose(-1, -2))[..., : seq_len]  # [h, seq_len]
                 temp_qkv.append(seq_qkv)
-            qkv = torch.cat(temp_qkv, dim=-1)   # [h, t]
         else:
-            # TODO 绑定卷积窗口和状态矩阵到 seq，和 kv block 一样分配
-            raise "decode unfinished."
+            batch_size = hidden_states.shape[0]
+            for batch_idx in range(batch_size):
+                seq_qkv = qkv[batch_idx:batch_idx + 1]  # shape [1, qkv_h]
+                seq_qkv = torch.cat(
+                    [
+                        self.conv1d_cache[delta_net_cache_slot_ids[batch_idx]],
+                        seq_qkv,
+                    ],
+                    dim=0,
+                )
+                self.conv1d_cache[
+                    delta_net_cache_slot_ids[batch_idx],
+                    -3:
+                ] = seq_qkv[-3:]
+                seq_qkv = self.conv1d(seq_qkv.transpose(-1, -2))[..., -4:-3]  # [h, seq_len] TODO decode conv1d can be more simple
+                temp_qkv.append(seq_qkv)
 
+
+        qkv = torch.cat(temp_qkv, dim=-1)  # [h, t]
         qkv = F.silu(qkv).transpose(-1, -2) # [t, h]
         q, k, v = qkv.float().split([self.qk_size, self.qk_size, self.v_size], dim=-1)
         q = q.unflatten(-1, (self.num_qk_heads, self.head_dim))
@@ -130,7 +148,6 @@ class Qwen35GatedDeltaNet(nn.Module):
         step = F.softplus(a.float() + self.dt_bias)  # 当前 token 的衰减步长 [b, s, num_v_heads]
         g = -rate * step    # shape [t, num_v_heads]
 
-
         core_attn_out = torch.zeros(
             t_len,
             self.num_v_heads,
@@ -140,39 +157,69 @@ class Qwen35GatedDeltaNet(nn.Module):
         )
 
         # q, k, v shape [t, heads, head_dim]
-        for batch_idx in range(batch_size):
-            if len(delta_net_cache_slot_ids) == 0:    # warmup
-                delta_net_cache_slot_id = 0
-            else:
+        if context.is_prefill:
+            for batch_idx in range(batch_size):
                 delta_net_cache_slot_id = delta_net_cache_slot_ids[batch_idx]
-            seq_start = context.cu_seqlens_q[batch_idx]
-            seq_end = context.cu_seqlens_q[batch_idx + 1]
-            seq_len = seq_end - seq_start
-            for qk_idx in range(self.num_qk_heads):
-                q_head = q[seq_start:seq_end, qk_idx, :]
-                k_head = k[seq_start:seq_end, qk_idx, :]  # head shape [seq_len, head_dim]
-                how_many_v_heads_are_assigned_to_one_qk_head = self.num_v_heads // self.num_qk_heads
-                for v_idx in range(
-                    how_many_v_heads_are_assigned_to_one_qk_head * qk_idx,
-                    how_many_v_heads_are_assigned_to_one_qk_head * (qk_idx+1)
-                ):
-                    v_head = v[seq_start:seq_end, v_idx, :]
-                    for token_idx in range(seq_len):
-                        q_vec = q_head[token_idx]
-                        k_vec = k_head[token_idx] # shape [head_dim]
-                        v_vec = v_head[token_idx]
+                seq_start = context.cu_seqlens_q[batch_idx]
+                seq_end = context.cu_seqlens_q[batch_idx + 1]
+                seq_len = seq_end - seq_start
+                for qk_idx in range(self.num_qk_heads):
+                    q_head = q[seq_start:seq_end, qk_idx, :]
+                    k_head = k[seq_start:seq_end, qk_idx, :]  # head shape [seq_len, head_dim]
+                    how_many_v_heads_are_assigned_to_one_qk_head = self.num_v_heads // self.num_qk_heads
+                    for v_idx in range(
+                        how_many_v_heads_are_assigned_to_one_qk_head * qk_idx,
+                        how_many_v_heads_are_assigned_to_one_qk_head * (qk_idx+1)
+                    ):
+                        v_head = v[seq_start:seq_end, v_idx, :]
+                        for token_idx in range(seq_len):
+                            q_vec = q_head[token_idx]
+                            k_vec = k_head[token_idx] # shape [head_dim]
+                            v_vec = v_head[token_idx]
 
-                        last_recurrent_state = self.recurrent_state_cache[delta_net_cache_slot_id, v_idx]
-                        decay = g[seq_start + token_idx, v_idx]
-                        beta = b[seq_start + token_idx, v_idx]
+                            last_recurrent_state = self.recurrent_state_cache[delta_net_cache_slot_id, v_idx]
+                            decay = g[seq_start + token_idx, v_idx]
+                            beta = b[seq_start + token_idx, v_idx]
 
-                        last_recurrent_state = last_recurrent_state * decay.exp()
-                        kv_mem = k_vec @ last_recurrent_state
-                        delta = (v_vec - kv_mem) * beta
-                        last_recurrent_state += torch.outer(k_vec, delta)
+                            last_recurrent_state = last_recurrent_state * decay.exp()
+                            kv_mem = k_vec @ last_recurrent_state
+                            delta = (v_vec - kv_mem) * beta
+                            last_recurrent_state += torch.outer(k_vec, delta)
 
-                        self.recurrent_state_cache[delta_net_cache_slot_id, v_idx] = last_recurrent_state
-                        core_attn_out[seq_start + token_idx, v_idx] = q_vec @ last_recurrent_state
+                            self.recurrent_state_cache[delta_net_cache_slot_id, v_idx] = last_recurrent_state
+                            core_attn_out[seq_start + token_idx, v_idx] = q_vec @ last_recurrent_state
+
+        else:
+            for batch_idx in range(batch_size):
+                delta_net_cache_slot_id = delta_net_cache_slot_ids[batch_idx]
+                seq_start = batch_idx
+                seq_end = batch_idx + 1
+                seq_len = seq_end - seq_start
+                for qk_idx in range(self.num_qk_heads):
+                    q_head = q[seq_start:seq_end, qk_idx, :]
+                    k_head = k[seq_start:seq_end, qk_idx, :]  # head shape [seq_len, head_dim]
+                    how_many_v_heads_are_assigned_to_one_qk_head = self.num_v_heads // self.num_qk_heads
+                    for v_idx in range(
+                            how_many_v_heads_are_assigned_to_one_qk_head * qk_idx,
+                            how_many_v_heads_are_assigned_to_one_qk_head * (qk_idx + 1)
+                    ):
+                        v_head = v[seq_start:seq_end, v_idx, :]
+                        for token_idx in range(seq_len):
+                            q_vec = q_head[token_idx]
+                            k_vec = k_head[token_idx]  # shape [head_dim]
+                            v_vec = v_head[token_idx]
+
+                            last_recurrent_state = self.recurrent_state_cache[delta_net_cache_slot_id, v_idx]
+                            decay = g[seq_start + token_idx, v_idx]
+                            beta = b[seq_start + token_idx, v_idx]
+
+                            last_recurrent_state = last_recurrent_state * decay.exp()
+                            kv_mem = k_vec @ last_recurrent_state
+                            delta = (v_vec - kv_mem) * beta
+                            last_recurrent_state += torch.outer(k_vec, delta)
+
+                            self.recurrent_state_cache[delta_net_cache_slot_id, v_idx] = last_recurrent_state
+                            core_attn_out[seq_start + token_idx, v_idx] = q_vec @ last_recurrent_state
 
         z = self.in_proj_z(hidden_states).reshape(-1, self.head_dim)
         core_attn_out = core_attn_out.reshape(-1, self.head_dim)
@@ -523,6 +570,22 @@ class Qwen35ForCausalLM(nn.Module):
     ) -> torch.Tensor:
         return self.model(input_ids, position_ids)
 
+    @staticmethod
+    def print_top_k(logits, k=10, model="Qwen/Qwen3.5-2B"):
+        import dbg
+        dbg.d(logits_shape=logits.shape)
+        # noinspection PyNoneFunctionAssignment
+        tokenizer = AutoTokenizer.from_pretrained(
+            pretrained_model_name_or_path=model,
+            local_files_only=True,
+        )
+        for seq_logits in logits:
+            values, indices = seq_logits.topk(10, dim=-1)
+            for value, idx in zip(values, indices):
+                token = tokenizer.decode([idx.item()])
+                dbg.d(idx=idx.item(), token=repr(token), p=value.item())
+
+
     def compute_logits(
         self,
         hidden_states: torch.Tensor,
@@ -534,19 +597,7 @@ class Qwen35ForCausalLM(nn.Module):
             hidden_states = hidden_states[last_indices]
 
         logits = self.lm_head(hidden_states)
-
-        print(logits.shape)
-        tokenizer = AutoTokenizer.from_pretrained(
-            pretrained_model_name_or_path="Qwen/Qwen3.5-2B",
-            local_files_only=True,
-        )
-        for seq_logits in logits:
-            values, indices = seq_logits.topk(10, dim=-1)
-            for value, idx in zip(values, indices):
-                token = tokenizer.decode([idx.item()])
-                print(idx.item(), repr(token), value.item())
-
-
+        # self.print_top_k(logits)
         return logits
 
 
