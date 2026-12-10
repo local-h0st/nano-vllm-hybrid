@@ -213,6 +213,7 @@ class ModelRunner:
         slot_mapping = []
         block_tables = None
         delta_net_cache_slot_ids = []
+        is_warmup = False
         for seq in seqs:
             start = seq.num_cached_tokens
             seqlen_q = seq.num_scheduled_tokens
@@ -230,6 +231,7 @@ class ModelRunner:
                 self.delta_net_cache[1][:, seq.delta_net_cache_slot_id, ...].zero_()
                 seq.delta_net_cache_has_reset = True
             if not seq.block_table:    # warmup
+                is_warmup = True
                 continue
             start_block = start // self.block_size
             end_block = (end + self.block_size - 1) // self.block_size
@@ -253,7 +255,7 @@ class ModelRunner:
             delta_net_cache_slot_ids = None
         else:
             delta_net_cache_slot_ids = torch.tensor(delta_net_cache_slot_ids, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
-        set_context(True, cu_seqlens_q, cu_seqlens_k, max_seqlen_q, max_seqlen_k, slot_mapping, None, block_tables, delta_net_cache_slot_ids)
+        set_context(True, cu_seqlens_q, cu_seqlens_k, max_seqlen_q, max_seqlen_k, slot_mapping, None, block_tables, delta_net_cache_slot_ids, is_warmup)
         return input_ids, positions
 
     def prepare_decode(self, seqs: list[Sequence]):

@@ -1,8 +1,7 @@
 import inspect
 
 from loguru import logger
-
-_VERSION = 0
+_VERSION = 1
 
 def d(msg=None, **kwargs):
     frame = inspect.currentframe()
