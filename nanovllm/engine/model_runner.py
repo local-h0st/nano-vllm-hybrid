@@ -113,6 +113,7 @@ class ModelRunner:
 
     def allocate_delta_net_cache(self):
         # kv cache 要缩减一点，分给 delta_net_cache，我只要先 allocate_delta_net_cache，再 allocate kv cache 就行了，代码都不用改
+        torch.cuda.empty_cache()    # release segment before allocate
         config = self.config
         hf_config = config.hf_config
 
@@ -170,23 +171,16 @@ class ModelRunner:
         block_bytes = 2 * num_full_attn_layers * self.block_size * num_kv_heads * head_dim * hf_config.dtype.itemsize
         config.num_kvcache_blocks = int(total * config.gpu_memory_utilization - used - peak + current) // block_bytes
 
-        # TODO 显存碎片问题导致 kv cache 可用的显存大大减少
-        # import dbg
-        # dbg.d(
-        #     num_kvcache_blocks=config.num_kvcache_blocks,
-        #     gpu_memory_utilization=config.gpu_memory_utilization,
-        #     block_bytes_MB=block_bytes / (1024 * 1024),
-        #     Status_MB=None,
-        #     total=total/(1024*1024),
-        #     used=used/(1024*1024),
-        #     peak=peak/(1024*1024),
-        #     current=current/(1024*1024),
-        #     torch_cuda_memory_reserved=torch.cuda.memory_reserved()/(1024*1024),
-        #     torch_cuda_memory_allocated=torch.cuda.memory_allocated()/(1024*1024),
-        #     memory_summary=torch.cuda.memory_summary()
-        # )
-
-
+        import dbg
+        dbg.d(
+            num_kvcache_blocks=config.num_kvcache_blocks,
+            gpu_memory_utilization=config.gpu_memory_utilization,
+            block_bytes_MB=block_bytes / (1024 * 1024),
+            cuda_free=free / (1024 ** 2),
+            cuda_total=total / (1024 ** 2),
+            cuda_used=used / (1024 ** 2),
+            memory_summary__n=torch.cuda.memory_summary()
+        )
 
         assert config.num_kvcache_blocks > 0
         self.kv_cache = torch.empty(2, num_full_attn_layers, config.num_kvcache_blocks, self.block_size, num_kv_heads, head_dim)

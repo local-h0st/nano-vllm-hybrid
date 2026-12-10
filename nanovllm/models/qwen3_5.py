@@ -218,8 +218,6 @@ class Qwen35GatedDeltaNet(nn.Module):
             self,
             hidden_states: torch.Tensor,
     ) -> torch.Tensor:
-        from torch.profiler import record_function
-
         assert self.conv1d_cache is not None
         assert self.recurrent_state_cache is not None
         context = get_context()
@@ -283,36 +281,35 @@ class Qwen35GatedDeltaNet(nn.Module):
         v = v.unsqueeze(-2)
 
         for batch_idx in range(batch_size):
-            with record_function("[DeltaNet] batch"):
-                delta_net_cache_slot_id = delta_net_cache_slot_ids[batch_idx]
+            delta_net_cache_slot_id = delta_net_cache_slot_ids[batch_idx]
 
-                if context.is_prefill:
-                    seq_start = context.cu_seqlens_q[batch_idx]
-                    seq_end = context.cu_seqlens_q[batch_idx + 1]
-                else:
-                    seq_start = batch_idx
-                    seq_end = batch_idx + 1
+            if context.is_prefill:
+                seq_start = context.cu_seqlens_q[batch_idx]
+                seq_end = context.cu_seqlens_q[batch_idx + 1]
+            else:
+                seq_start = batch_idx
+                seq_end = batch_idx + 1
 
-                q_heads = q[seq_start: seq_end] # shape [seq_len, num_v_heads, 1, qk_head_dim]
-                k_heads = k[seq_start: seq_end]
-                v_heads = v[seq_start:seq_end]  # shape [seq_len, num_v_heads, 1, v_head_dim]
-                last_recurrent_state = self.recurrent_state_cache[delta_net_cache_slot_id]  # shape [num_v_heads, k_head_dim, v_head_dim]
+            q_heads = q[seq_start: seq_end] # shape [seq_len, num_v_heads, 1, qk_head_dim]
+            k_heads = k[seq_start: seq_end]
+            v_heads = v[seq_start:seq_end]  # shape [seq_len, num_v_heads, 1, v_head_dim]
+            last_recurrent_state = self.recurrent_state_cache[delta_net_cache_slot_id]  # shape [num_v_heads, k_head_dim, v_head_dim]
 
-                for token_idx in range(seq_end - seq_start):
-                    # [num_v_heads, 1, x_head_dim]
-                    q_vec = q_heads[token_idx]
-                    k_vec = k_heads[token_idx]
-                    v_vec = v_heads[token_idx]
-                    # decay beta shape [num_v_heads]
-                    decay = g[seq_start + token_idx]
-                    beta = b[seq_start + token_idx]
+            for token_idx in range(seq_end - seq_start):
+                # [num_v_heads, 1, x_head_dim]
+                q_vec = q_heads[token_idx]
+                k_vec = k_heads[token_idx]
+                v_vec = v_heads[token_idx]
+                # decay beta shape [num_v_heads]
+                decay = g[seq_start + token_idx]
+                beta = b[seq_start + token_idx]
 
-                    last_recurrent_state = last_recurrent_state * decay.reshape(-1, 1, 1) # 自动广播
-                    kv_mem = k_vec @ last_recurrent_state   # [num_v_heads, 1, k_head_dim] @ [num_v_heads, k_head_dim, v_head_dim]
-                    delta = (v_vec - kv_mem) * beta.reshape(-1, 1, 1)  # shape [num_v_heads, 1, v_head_dim]
-                    last_recurrent_state += k_vec.transpose(-1, -2) @ delta
-                    core_attn_out[seq_start + token_idx] = (q_vec @ last_recurrent_state).squeeze(1)
-                self.recurrent_state_cache[delta_net_cache_slot_id] = last_recurrent_state
+                last_recurrent_state = last_recurrent_state * decay.reshape(-1, 1, 1) # 自动广播
+                kv_mem = k_vec @ last_recurrent_state   # [num_v_heads, 1, k_head_dim] @ [num_v_heads, k_head_dim, v_head_dim]
+                delta = (v_vec - kv_mem) * beta.reshape(-1, 1, 1)  # shape [num_v_heads, 1, v_head_dim]
+                last_recurrent_state += k_vec.transpose(-1, -2) @ delta
+                core_attn_out[seq_start + token_idx] = (q_vec @ last_recurrent_state).squeeze(1)
+            self.recurrent_state_cache[delta_net_cache_slot_id] = last_recurrent_state
 
         z = self.in_proj_z(hidden_states).reshape(-1, self.head_dim)
         core_attn_out = core_attn_out.reshape(-1, self.head_dim)
