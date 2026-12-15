@@ -56,7 +56,7 @@ class Attention(nn.Module):
         self.num_kv_heads = num_kv_heads
         self.k_cache = self.v_cache = torch.tensor([])
 
-    def forward(self, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):
+    def forward_original(self, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):
         context = get_context()
         k_cache, v_cache = self.k_cache, self.v_cache
         if k_cache.numel() and v_cache.numel():
@@ -73,3 +73,43 @@ class Attention(nn.Module):
                                         cache_seqlens=context.context_lens, block_table=context.block_tables, 
                                         softmax_scale=self.scale, causal=True)
         return o
+
+    def forward_mixed(self, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):   # decode prefill mixed type
+        context = get_context()
+        k_cache, v_cache = self.k_cache, self.v_cache
+        if k_cache.numel() and v_cache.numel():
+            store_kvcache(k, v, k_cache, v_cache, context.slot_mapping)
+
+        q_dec, q_pre = q[: context.num_decode_tokens], q[context.num_decode_tokens:]
+        k_pre = k[context.num_decode_tokens:]
+        v_pre = v[context.num_decode_tokens:]
+
+        outputs = []
+        if context.num_decode_tokens != 0:
+            o = flash_attn_with_kvcache(
+                q_dec.unsqueeze(1), k_cache, v_cache,
+                cache_seqlens=context.context_lens,
+                block_table=context.decode_block_tables,
+                softmax_scale=self.scale,
+                causal=True
+            )
+            outputs.append(o.squeeze(1))
+        if len(q_pre) != 0:
+            if context.prefill_block_tables is not None:
+                k_pre, v_pre = k_cache, v_cache
+            o = flash_attn_varlen_func(
+                q_pre, k_pre, v_pre,
+                max_seqlen_q=context.max_seqlen_q, cu_seqlens_q=context.cu_seqlens_q,
+                max_seqlen_k=context.max_seqlen_k, cu_seqlens_k=context.cu_seqlens_k,
+                softmax_scale=self.scale, causal=True, block_table=context.prefill_block_tables
+            )
+            outputs.append(o)
+
+        return torch.cat(outputs, dim=0) if len(outputs) > 1 else outputs[0]
+
+    def forward(self, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):
+        import dbg
+        if dbg._USE_MIXED_SCHEDULE:
+            return self.forward_mixed(q, k, v)
+        else:
+            return self.forward_original(q, k, v)

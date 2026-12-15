@@ -2,6 +2,7 @@ import inspect
 
 from loguru import logger
 _VERSION = 1
+_USE_MIXED_SCHEDULE = True
 
 def d(msg="", **kwargs):
     frame = inspect.currentframe()

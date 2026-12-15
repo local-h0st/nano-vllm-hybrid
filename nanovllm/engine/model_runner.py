@@ -107,7 +107,13 @@ class ModelRunner:
         for seq in seqs:
             seq.num_scheduled_tokens = seq_len
             seq.delta_net_cache_slot_id = 0
-        self.run(seqs, True)
+
+        import dbg
+        if dbg._USE_MIXED_SCHEDULE:
+            self.run_mixed(seqs)
+        else:
+            self.run(seqs, True)
+
         torch.cuda.empty_cache()
         logger.info("warm up model successfully.")
 
@@ -276,6 +282,78 @@ class ModelRunner:
         set_context(False, slot_mapping=slot_mapping, context_lens=context_lens, block_tables=block_tables, delta_net_cache_slot_ids=delta_net_cache_slot_ids)
         return input_ids, positions
 
+    def prepare_forward_mixed(self, seqs: list[Sequence]):
+        input_ids = []
+        positions = []
+        context_lens = []   # for decode flash attn
+        cu_seqlens_q = [0]
+        cu_seqlens_k = [0]
+        max_seqlen_q = 0
+        max_seqlen_k = 0
+        slot_mapping = []
+        delta_net_cache_slot_ids = []
+        is_warmup = False
+        num_decode_tokens = 0
+        for seq in seqs:
+            start = seq.num_cached_tokens
+            seqlen_q = seq.num_scheduled_tokens
+            end = start + seqlen_q
+            seqlen_k = end
+            if seq.is_prefill:
+                input_ids.extend(seq[start:end])
+                positions.extend(range(start, end))
+                cu_seqlens_q.append(cu_seqlens_q[-1] + seqlen_q)
+                cu_seqlens_k.append(cu_seqlens_k[-1] + seqlen_k)
+                max_seqlen_q = max(seqlen_q, max_seqlen_q)
+                max_seqlen_k = max(seqlen_k, max_seqlen_k)
+            else:
+                input_ids.append(seq.last_token)
+                positions.append(len(seq) - 1)
+                context_lens.append(len(seq))
+                num_decode_tokens += 1
+            delta_net_cache_slot_ids.append(seq.delta_net_cache_slot_id)
+            if seq.delta_net_cache_slot_id != -1 and not seq.delta_net_cache_has_reset:
+                self.delta_net_cache[0][:, seq.delta_net_cache_slot_id, ...].zero_()
+                self.delta_net_cache[1][:, seq.delta_net_cache_slot_id, ...].zero_()
+                seq.delta_net_cache_has_reset = True
+            if not seq.block_table:    # warmup
+                is_warmup = True
+                continue
+            start_block = start // self.block_size
+            end_block = (end + self.block_size - 1) // self.block_size
+            for i in range(start_block, end_block): # 把所有 scheduled 的 tokens 需要写入的 kv cache slots 全部列出来
+                slot_start = seq.block_table[i] * self.block_size + start % self.block_size if i == start_block else seq.block_table[i] * self.block_size   # page base addr + offset
+                slot_end = seq.block_table[i] * self.block_size + end - i * self.block_size if i == end_block - 1 else seq.block_table[i] * self.block_size + self.block_size
+                slot_mapping.extend(range(slot_start, slot_end))
+
+        prefill_block_tables = self.prepare_block_tables(seqs[num_decode_tokens: ]) if cu_seqlens_k[-1] > cu_seqlens_q[-1] else None # prefix cache
+        decode_block_tables = self.prepare_block_tables(seqs[: num_decode_tokens]) if num_decode_tokens > 0 else None
+        input_ids = torch.tensor(input_ids, dtype=torch.int64, pin_memory=True).cuda(non_blocking=True)
+        positions = torch.tensor(positions, dtype=torch.int64, pin_memory=True).cuda(non_blocking=True)
+        cu_seqlens_q = torch.tensor(cu_seqlens_q, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
+        cu_seqlens_k = torch.tensor(cu_seqlens_k, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
+        slot_mapping = torch.tensor(slot_mapping, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
+        context_lens = torch.tensor(context_lens, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
+        delta_net_cache_slot_ids = None if set(delta_net_cache_slot_ids) == {-1} else torch.tensor(
+            delta_net_cache_slot_ids,
+            dtype=torch.int32,
+            pin_memory=True
+        ).cuda(non_blocking=True)
+        set_context(
+            cu_seqlens_q=cu_seqlens_q, cu_seqlens_k=cu_seqlens_k,
+            max_seqlen_q=max_seqlen_q,
+            max_seqlen_k=max_seqlen_k,
+            slot_mapping=slot_mapping,
+            context_lens=context_lens,
+            delta_net_cache_slot_ids=delta_net_cache_slot_ids,
+            is_warmup=is_warmup,
+            num_decode_tokens=num_decode_tokens,
+            prefill_block_tables=prefill_block_tables,
+            decode_block_tables=decode_block_tables,
+        )
+
+        return input_ids, positions
+
     def prepare_sample(self, seqs: list[Sequence]):
         temperatures = [seq.temperature for seq in seqs]
         temperatures = torch.tensor(temperatures, dtype=torch.float32, pin_memory=True).cuda(non_blocking=True)
@@ -304,6 +382,18 @@ class ModelRunner:
         input_ids, positions = self.prepare_prefill(seqs) if is_prefill else self.prepare_decode(seqs)
         temperatures = self.prepare_sample(seqs) if self.rank == 0 else None
         logits = self.run_model(input_ids, positions, is_prefill)
+        token_ids = self.sampler(logits, temperatures).tolist() if self.rank == 0 else None
+        reset_context()
+        return token_ids
+
+    @torch.inference_mode()
+    def run_model_mixed(self, input_ids: torch.Tensor, positions: torch.Tensor):
+        return self.model.compute_logits_mixed(self.model(input_ids, positions))
+
+    def run_mixed(self, seqs: list[Sequence]) -> list[int]:
+        input_ids, positions = self.prepare_forward_mixed(seqs)
+        temperatures = self.prepare_sample(seqs) if self.rank == 0 else None
+        logits = self.run_model_mixed(input_ids, positions)
         token_ids = self.sampler(logits, temperatures).tolist() if self.rank == 0 else None
         reset_context()
         return token_ids

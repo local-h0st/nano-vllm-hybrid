@@ -46,13 +46,23 @@ class LLMEngine:
         seq = Sequence(prompt, sampling_params)
         self.scheduler.add(seq)
 
-    def step(self): # TODO support Mixed Continuous Batching
+    def step(self):
         seqs, is_prefill = self.scheduler.schedule()
         num_tokens = sum(seq.num_scheduled_tokens for seq in seqs) if is_prefill else -len(seqs)
         token_ids = self.model_runner.call("run", seqs, is_prefill)
         self.scheduler.postprocess(seqs, token_ids, is_prefill)
         outputs = [(seq.seq_id, seq.completion_token_ids) for seq in seqs if seq.is_finished]
         return outputs, num_tokens
+
+    def step_mixed(self):
+        seqs = self.scheduler.schedule_mixed()
+        num_prefill_tokens = sum(seq.num_scheduled_tokens for seq in seqs if seq.is_prefill)
+        num_decode_tokens = sum(seq.num_scheduled_tokens for seq in seqs if not seq.is_prefill)
+        token_ids = self.model_runner.call("run_mixed", seqs)
+        self.scheduler.postprocess_mixed(seqs, token_ids)
+        outputs = [(seq.seq_id, seq.completion_token_ids) for seq in seqs if seq.is_finished]
+        return outputs, num_prefill_tokens, num_decode_tokens
+
 
     def is_finished(self):
         return self.scheduler.is_finished()
@@ -69,22 +79,30 @@ class LLMEngine:
         for prompt, sp in zip(prompts, sampling_params):
             self.add_request(prompt, sp)
         outputs = {}
-        prefill_throughput = decode_throughput = 0.
-        prefill_peak = decode_peak = 0.
+        prefill_peak = decode_peak = total_peak = 0.
         while not self.is_finished():
             t = perf_counter()
-            output, num_tokens = self.step()
-            if num_tokens > 0:
-                prefill_throughput = num_tokens / (perf_counter() - t)
-                prefill_peak = prefill_throughput if prefill_throughput > prefill_peak else prefill_peak
+
+            import dbg
+            if dbg._USE_MIXED_SCHEDULE:
+                output, num_prefill_tokens, num_decode_tokens = self.step_mixed()
             else:
-                decode_throughput = -num_tokens / (perf_counter() - t)
-                decode_peak = decode_throughput if decode_throughput > decode_peak else decode_peak
+                output, num_tokens = self.step()
+                num_prefill_tokens = max(num_tokens, 0)
+                num_decode_tokens = max(-num_tokens, 0)
+
+            elapsed = perf_counter() - t
+            prefill_throughput = num_prefill_tokens / elapsed
+            prefill_peak = prefill_throughput if prefill_throughput > prefill_peak else prefill_peak
+            decode_throughput = num_decode_tokens / elapsed
+            decode_peak = decode_throughput if decode_throughput > decode_peak else decode_peak
+            total_throughput = prefill_throughput + decode_throughput
+            total_peak = total_throughput if total_throughput > total_peak else total_peak
             pbar.set_postfix({
-                "Prefill": f"{int(prefill_throughput)}tok/s",
-                "Decode": f"{int(decode_throughput)}tok/s",
-                "Prefill_Peak": f"{int(prefill_peak)}tok/s",
-                "Decode_Peak": f"{int(decode_peak)}tok/s",
+                "Budget": f"{num_prefill_tokens + num_decode_tokens} of budget {self.scheduler.max_num_batched_tokens} = (p){num_prefill_tokens} + (d){num_decode_tokens}",
+                "Prefill": f"{int(prefill_throughput)}tok/s (Peak {int(prefill_peak)})",
+                "Decode": f"{int(decode_throughput)}tok/s (Peak {int(decode_peak)})",
+                "Total": f"{int(total_throughput)}tok/s (Peak {int(total_peak)})",
             })
             for seq_id, token_ids in output:
                 outputs[seq_id] = token_ids
