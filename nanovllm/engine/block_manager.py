@@ -70,6 +70,11 @@ class BlockManager:
                 num_new_blocks -= 1
         if len(self.free_block_ids) < num_new_blocks:
             return -1
+
+        import dbg
+        if dbg._BANNED_PREFIX_CACHE:
+            return 0
+
         return num_cached_blocks
 
     def allocate(self, seq: Sequence, num_cached_blocks: int):

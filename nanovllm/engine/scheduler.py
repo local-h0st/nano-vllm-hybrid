@@ -129,9 +129,13 @@ class Scheduler:
         return scheduled_seqs, False
 
     def preempt(self, seq: Sequence):
+        import dbg
+        dbg.d(preempt=seq.seq_id)
+
         seq.status = SequenceStatus.WAITING
         seq.is_prefill = True
         self.block_manager.deallocate(seq)
+        self.slot_manager.deallocate_slot(seq) if self.slot_manager else None
         self.waiting.appendleft(seq)
 
     def postprocess(self, seqs: list[Sequence], token_ids: list[int], is_prefill: bool):
@@ -162,6 +166,5 @@ class Scheduler:
             if (not seq.ignore_eos and token_id == self.eos) or seq.num_completion_tokens == seq.max_tokens:
                 seq.status = SequenceStatus.FINISHED
                 self.block_manager.deallocate(seq)
-                if self.slot_manager:
-                    self.slot_manager.deallocate_slot(seq)
+                self.slot_manager.deallocate_slot(seq) if self.slot_manager else None
                 self.running.remove(seq)

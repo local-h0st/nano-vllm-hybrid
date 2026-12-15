@@ -3,6 +3,7 @@ import inspect
 from loguru import logger
 _VERSION = 1
 _USE_MIXED_SCHEDULE = True
+_BANNED_PREFIX_CACHE = True
 
 def d(msg="", **kwargs):
     frame = inspect.currentframe()

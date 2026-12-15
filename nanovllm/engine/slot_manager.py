@@ -2,7 +2,6 @@ from collections import deque
 
 from nanovllm.engine.sequence import Sequence
 
-
 # Delta Net Cache Slot Manager
 
 class SlotManager:
@@ -18,8 +17,8 @@ class SlotManager:
         seq.delta_net_cache_slot_id = slot_id
         seq.delta_net_cache_has_reset = False
 
-
     def deallocate_slot(self, seq: Sequence):
         assert seq.delta_net_cache_slot_id != -1
         self.free_slot_ids.append(seq.delta_net_cache_slot_id)
         seq.delta_net_cache_slot_id = -1
+        seq.delta_net_cache_has_reset = False

@@ -177,6 +177,7 @@ class ModelRunner:
         block_bytes = 2 * num_full_attn_layers * self.block_size * num_kv_heads * head_dim * hf_config.dtype.itemsize
         config.num_kvcache_blocks = int(total * config.gpu_memory_utilization - used - peak + current) // block_bytes
 
+        # config.num_kvcache_blocks = 20    # test preempt
         import dbg
         dbg.d(
             num_kvcache_blocks=config.num_kvcache_blocks,
@@ -197,8 +198,10 @@ class ModelRunner:
                 module.v_cache = self.kv_cache[1, layer_id]
                 layer_id += 1
 
-    def prepare_block_tables(self, seqs: list[Sequence]):
+    def prepare_block_tables(self, seqs: list[Sequence]) -> torch.Tensor | None:
         max_len = max(len(seq.block_table) for seq in seqs)
+        if max_len == 0:
+            return None
         block_tables = [seq.block_table + [-1] * (max_len - len(seq.block_table)) for seq in seqs]
         block_tables = torch.tensor(block_tables, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
         return block_tables
@@ -285,7 +288,6 @@ class ModelRunner:
     def prepare_forward_mixed(self, seqs: list[Sequence]):
         input_ids = []
         positions = []
-        context_lens = []   # for decode flash attn
         cu_seqlens_q = [0]
         cu_seqlens_k = [0]
         max_seqlen_q = 0
@@ -293,26 +295,23 @@ class ModelRunner:
         slot_mapping = []
         delta_net_cache_slot_ids = []
         is_warmup = False
-        num_decode_tokens = 0
         for seq in seqs:
             start = seq.num_cached_tokens
             seqlen_q = seq.num_scheduled_tokens
             end = start + seqlen_q
             seqlen_k = end
-            if seq.is_prefill:
-                input_ids.extend(seq[start:end])
-                positions.extend(range(start, end))
-                cu_seqlens_q.append(cu_seqlens_q[-1] + seqlen_q)
-                cu_seqlens_k.append(cu_seqlens_k[-1] + seqlen_k)
-                max_seqlen_q = max(seqlen_q, max_seqlen_q)
-                max_seqlen_k = max(seqlen_k, max_seqlen_k)
-            else:
-                input_ids.append(seq.last_token)
-                positions.append(len(seq) - 1)
-                context_lens.append(len(seq))
-                num_decode_tokens += 1
+            if not seq.is_prefill:
+                assert seq.num_cached_tokens == seq.num_tokens - 1
+            input_ids.extend(seq[start:end])
+            positions.extend(range(start, end))
+            cu_seqlens_q.append(cu_seqlens_q[-1] + seqlen_q)
+            cu_seqlens_k.append(cu_seqlens_k[-1] + seqlen_k)
+            max_seqlen_q = max(seqlen_q, max_seqlen_q)
+            max_seqlen_k = max(seqlen_k, max_seqlen_k)
             delta_net_cache_slot_ids.append(seq.delta_net_cache_slot_id)
             if seq.delta_net_cache_slot_id != -1 and not seq.delta_net_cache_has_reset:
+                assert seq.is_prefill
+                assert seq.num_cached_tokens == 0
                 self.delta_net_cache[0][:, seq.delta_net_cache_slot_id, ...].zero_()
                 self.delta_net_cache[1][:, seq.delta_net_cache_slot_id, ...].zero_()
                 seq.delta_net_cache_has_reset = True
@@ -326,14 +325,12 @@ class ModelRunner:
                 slot_end = seq.block_table[i] * self.block_size + end - i * self.block_size if i == end_block - 1 else seq.block_table[i] * self.block_size + self.block_size
                 slot_mapping.extend(range(slot_start, slot_end))
 
-        prefill_block_tables = self.prepare_block_tables(seqs[num_decode_tokens: ]) if cu_seqlens_k[-1] > cu_seqlens_q[-1] else None # prefix cache
-        decode_block_tables = self.prepare_block_tables(seqs[: num_decode_tokens]) if num_decode_tokens > 0 else None
+        block_tables = self.prepare_block_tables(seqs)
         input_ids = torch.tensor(input_ids, dtype=torch.int64, pin_memory=True).cuda(non_blocking=True)
         positions = torch.tensor(positions, dtype=torch.int64, pin_memory=True).cuda(non_blocking=True)
         cu_seqlens_q = torch.tensor(cu_seqlens_q, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
         cu_seqlens_k = torch.tensor(cu_seqlens_k, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
         slot_mapping = torch.tensor(slot_mapping, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
-        context_lens = torch.tensor(context_lens, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
         delta_net_cache_slot_ids = None if set(delta_net_cache_slot_ids) == {-1} else torch.tensor(
             delta_net_cache_slot_ids,
             dtype=torch.int32,
@@ -344,12 +341,9 @@ class ModelRunner:
             max_seqlen_q=max_seqlen_q,
             max_seqlen_k=max_seqlen_k,
             slot_mapping=slot_mapping,
-            context_lens=context_lens,
             delta_net_cache_slot_ids=delta_net_cache_slot_ids,
             is_warmup=is_warmup,
-            num_decode_tokens=num_decode_tokens,
-            prefill_block_tables=prefill_block_tables,
-            decode_block_tables=decode_block_tables,
+            block_tables=block_tables,
         )
 
         return input_ids, positions

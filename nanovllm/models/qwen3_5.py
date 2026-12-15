@@ -327,21 +327,15 @@ class Qwen35GatedDeltaNet(nn.Module):
         context = get_context()
         delta_net_cache_slot_ids = context.delta_net_cache_slot_ids
         t_len, _ = hidden_states.shape
-
-        batch_size = len(context.cu_seqlens_q) - 1 + context.num_decode_tokens
-
+        batch_size = len(context.cu_seqlens_q) - 1
 
         qkv = self.in_proj_qkv(hidden_states)
-
         temp_qkv = []
         for batch_idx in range(batch_size):
-            if batch_idx < context.num_decode_tokens:
-                seq_qkv = qkv[batch_idx: batch_idx + 1]
-            else:
-                seq_qkv = qkv[
-                    context.num_decode_tokens + context.cu_seqlens_q[batch_idx - context.num_decode_tokens]:
-                    context.num_decode_tokens + context.cu_seqlens_q[batch_idx - context.num_decode_tokens + 1]
-                ]
+            seq_qkv = qkv[
+                context.cu_seqlens_q[batch_idx]:
+                context.cu_seqlens_q[batch_idx + 1]
+            ]
             seq_qkv = torch.cat(
                 [
                     self.conv1d_cache[delta_net_cache_slot_ids[batch_idx]],
@@ -391,13 +385,8 @@ class Qwen35GatedDeltaNet(nn.Module):
 
         for batch_idx in range(batch_size):
             delta_net_cache_slot_id = delta_net_cache_slot_ids[batch_idx]
-
-            if batch_idx < context.num_decode_tokens:
-                seq_start = batch_idx
-                seq_end = batch_idx + 1
-            else:
-                seq_start = context.num_decode_tokens + context.cu_seqlens_q[batch_idx - context.num_decode_tokens]
-                seq_end = context.num_decode_tokens + context.cu_seqlens_q[batch_idx - context.num_decode_tokens + 1]
+            seq_start = context.cu_seqlens_q[batch_idx]
+            seq_end = context.cu_seqlens_q[batch_idx + 1]
 
             q_heads = q[seq_start: seq_end] # shape [seq_len, num_v_heads, 1, qk_head_dim]
             k_heads = k[seq_start: seq_end]
@@ -877,9 +866,7 @@ class Qwen35ForCausalLM(nn.Module):
         hidden_states: torch.Tensor,
     ) -> torch.Tensor:
         context = get_context()
-        decode_indices = torch.arange(context.num_decode_tokens, device=hidden_states.device)
-        prefill_indices = context.cu_seqlens_q[1:] - 1 + context.num_decode_tokens
-        last_indices = torch.cat([decode_indices, prefill_indices], dim=0)
+        last_indices = context.cu_seqlens_q[1: ] -1
         hidden_states = hidden_states[last_indices]
         logits = self.lm_head(hidden_states)
         # self.print_top_k(logits)
