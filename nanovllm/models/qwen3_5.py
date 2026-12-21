@@ -332,6 +332,10 @@ class Qwen35GatedDeltaNet(nn.Module):
         qkv = self.in_proj_qkv(hidden_states)
         temp_qkv = []
         for batch_idx in range(batch_size):
+            seq_state_ckpt_mapping = context.state_checkpoint_slot_mapping[
+                context.cu_seqlens_q[batch_idx]:
+                context.cu_seqlens_q[batch_idx + 1]
+            ]
             seq_qkv = qkv[
                 context.cu_seqlens_q[batch_idx]:
                 context.cu_seqlens_q[batch_idx + 1]
@@ -344,6 +348,14 @@ class Qwen35GatedDeltaNet(nn.Module):
                 dim=0,
             )   # shape [seq_len, qkv_h]
             self.conv1d_cache[delta_net_cache_slot_ids[batch_idx]] = seq_qkv[-3:]
+            indices = (seq_state_ckpt_mapping >= 0).nonzero(as_tuple=True)[0]
+            state_ckpt_slots = seq_state_ckpt_mapping[indices]
+            for idx, state_ckpt_slot in zip(
+                    indices.tolist(),
+                    state_ckpt_slots.tolist(),
+            ):
+                self.conv1d_cache[state_ckpt_slot] = seq_qkv[idx + 1: idx + 4]  # 因为 seq_qkv 前面补了 3 的 cache
+
             seq_qkv = F.conv1d(
                 seq_qkv.transpose(-1, -2),
                 self.conv1d.weight,
@@ -392,6 +404,7 @@ class Qwen35GatedDeltaNet(nn.Module):
             k_heads = k[seq_start: seq_end]
             v_heads = v[seq_start:seq_end]  # shape [seq_len, num_v_heads, 1, v_head_dim]
             last_recurrent_state = self.recurrent_state_cache[delta_net_cache_slot_id]  # shape [num_v_heads, k_head_dim, v_head_dim]
+            state_ckpt_slots = context.state_checkpoint_slot_mapping[seq_start: seq_end]
 
             for token_idx in range(seq_end - seq_start):
                 # [num_v_heads, 1, x_head_dim]
@@ -407,6 +420,11 @@ class Qwen35GatedDeltaNet(nn.Module):
                 delta = (v_vec - kv_mem) * beta.reshape(-1, 1, 1)  # shape [num_v_heads, 1, v_head_dim]
                 last_recurrent_state += k_vec.transpose(-1, -2) @ delta
                 core_attn_out[seq_start + token_idx] = (q_vec @ last_recurrent_state).squeeze(1)
+
+                ckpt_slot = state_ckpt_slots[token_idx]
+                if ckpt_slot >= 0:
+                    self.recurrent_state_cache[ckpt_slot] = last_recurrent_state
+
             self.recurrent_state_cache[delta_net_cache_slot_id] = last_recurrent_state
 
         z = self.in_proj_z(hidden_states).reshape(-1, self.head_dim)

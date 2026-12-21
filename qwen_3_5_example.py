@@ -22,6 +22,7 @@ from transformers import AutoTokenizer
 # TODO 混合精度量化
 # GDN 中间状态的缓存，能不能有一个前提假设，就是前缀命中的概率与 prompt 的长度成正比？或者另一个假设，不同位置的命中概率不一样
 # 越后面的 token 位置命中概率越低，越前面的 token 命中概率越高，因此中间状态应该是越靠前越密集
+# TODO 把内存用起来，模型太大时牺牲时间也要确保能正常运行
 
 def load_weight():
     model_path = snapshot_download(
@@ -89,11 +90,11 @@ def prefill_forward_test():
 if __name__ == "__main__":
     # noinspection PyNoneFunctionAssignment
     tokenizer = AutoTokenizer.from_pretrained(
-        pretrained_model_name_or_path="Qwen/Qwen3.5-2B",
+        pretrained_model_name_or_path="Qwen/Qwen3.5-0.8B",
         local_files_only=True,
     )
     model_path = snapshot_download(
-        repo_id="Qwen/Qwen3.5-2B",
+        repo_id="Qwen/Qwen3.5-0.8B",
         allow_patterns=["*.safetensors", "*.json"],
         local_files_only=True,
     )
@@ -103,6 +104,7 @@ if __name__ == "__main__":
         enforce_eager = True,
         max_num_batched_tokens = 64,
         max_num_seqs = 16,
+        num_delta_net_cache_slots = 64  # TODO 现在是手动指定，后面交给 warmup 去自己决定改如何划分 state pool 和 kv cache 显存分配
         # max_model_len = 32,
     )
 

@@ -104,11 +104,12 @@ class ModelRunner:
         seq_len = min(max_num_batched_tokens, max_model_len)
         num_seqs = min(max_num_batched_tokens // seq_len, self.config.max_num_seqs)
         seqs = [Sequence([0] * seq_len) for _ in range(num_seqs)]
-        for seq in seqs:
+        for i, seq in enumerate(seqs):
             seq.num_scheduled_tokens = seq_len
-            seq.delta_net_cache_slot_id = 0
+            seq.delta_net_cache_slot_id = i
 
         import dbg
+        dbg.d(num_seqs=num_seqs)
         if dbg._USE_MIXED_SCHEDULE:
             self.run_mixed(seqs)
         else:
@@ -134,7 +135,10 @@ class ModelRunner:
         linear_conv_kernel_dim = hf_config.linear_conv_kernel_dim
         qkv_size = 2 * linear_num_key_heads * linear_key_head_dim + linear_num_value_heads * linear_value_head_dim
 
-        config.num_delta_net_cache_slots = max_num_seqs
+        config.num_delta_net_cache_slots = max(max_num_seqs, config.num_delta_net_cache_slots)
+        import dbg
+        dbg.d(num_delta_net_cache_slots=config.num_delta_net_cache_slots)
+
         self.delta_net_cache = [
             torch.empty(
                 num_delta_net_layers,
@@ -152,7 +156,6 @@ class ModelRunner:
                 dtype=torch.float32
             ),
         ]
-
 
         layer_id = 0
         for module in self.model.modules():
@@ -295,6 +298,7 @@ class ModelRunner:
         slot_mapping = []
         delta_net_cache_slot_ids = []
         is_warmup = False
+        state_checkpoint_slot_mapping = []
         for seq in seqs:
             start = seq.num_cached_tokens
             seqlen_q = seq.num_scheduled_tokens
@@ -315,15 +319,27 @@ class ModelRunner:
                 self.delta_net_cache[0][:, seq.delta_net_cache_slot_id, ...].zero_()
                 self.delta_net_cache[1][:, seq.delta_net_cache_slot_id, ...].zero_()
                 seq.delta_net_cache_has_reset = True
-            if not seq.block_table:    # warmup
+
+            # 准备两个 slot mapping
+            seq_state_ckpt_slot_mapping = [-1 for _ in range(seq.num_scheduled_tokens)]
+            if not seq.block_table:    # warmup 因为这个时候还没有分配 kv block，需要测峰值显存，所以不能往下走
                 is_warmup = True
-                continue
-            start_block = start // self.block_size
-            end_block = (end + self.block_size - 1) // self.block_size
-            for i in range(start_block, end_block): # 把所有 scheduled 的 tokens 需要写入的 kv cache slots 全部列出来
-                slot_start = seq.block_table[i] * self.block_size + start % self.block_size if i == start_block else seq.block_table[i] * self.block_size   # page base addr + offset
-                slot_end = seq.block_table[i] * self.block_size + end - i * self.block_size if i == end_block - 1 else seq.block_table[i] * self.block_size + self.block_size
-                slot_mapping.extend(range(slot_start, slot_end))
+            else:   # 正常 prefill 和 decode，构造每个 token 需要的 kv slot 列表
+                start_block = start // self.block_size
+                end_block = (end + self.block_size - 1) // self.block_size
+                for i in range(start_block, end_block): # 把所有 scheduled 的 tokens 需要写入的 kv cache slots 全部列出来
+                    slot_start = seq.block_table[i] * self.block_size + start % self.block_size if i == start_block else seq.block_table[i] * self.block_size   # page base addr + offset
+                    slot_end = seq.block_table[i] * self.block_size + end - i * self.block_size if i == end_block - 1 else seq.block_table[i] * self.block_size + self.block_size
+                    slot_mapping.extend(range(slot_start, slot_end))
+
+                    if seq.state_ckpts[i] > -1:
+                        idx = (i + 1) * seq.block_size - 1 - seq.num_cached_tokens
+                        if idx >= seq.num_scheduled_tokens:    # 说明这是最后一个 kv block 且没填满
+                            break
+                        seq_state_ckpt_slot_mapping[idx] = seq.state_ckpts[i]   # dgn 在算完这个 token 之后应该把状态存到这个槽里面
+                    else:
+                        continue
+            state_checkpoint_slot_mapping.extend(seq_state_ckpt_slot_mapping)
 
         block_tables = self.prepare_block_tables(seqs)
         input_ids = torch.tensor(input_ids, dtype=torch.int64, pin_memory=True).cuda(non_blocking=True)
@@ -331,6 +347,7 @@ class ModelRunner:
         cu_seqlens_q = torch.tensor(cu_seqlens_q, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
         cu_seqlens_k = torch.tensor(cu_seqlens_k, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
         slot_mapping = torch.tensor(slot_mapping, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
+        state_checkpoint_slot_mapping = torch.tensor(state_checkpoint_slot_mapping, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
         delta_net_cache_slot_ids = None if set(delta_net_cache_slot_ids) == {-1} else torch.tensor(
             delta_net_cache_slot_ids,
             dtype=torch.int32,
@@ -344,6 +361,7 @@ class ModelRunner:
             delta_net_cache_slot_ids=delta_net_cache_slot_ids,
             is_warmup=is_warmup,
             block_tables=block_tables,
+            state_checkpoint_slot_mapping=state_checkpoint_slot_mapping
         )
 
         return input_ids, positions

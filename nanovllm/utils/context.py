@@ -26,6 +26,7 @@ class ContextMixed:
     delta_net_cache_slot_ids: torch.Tensor | None = None
     is_warmup: bool = False # just used for profiler
     block_tables: torch.Tensor | None = None
+    state_checkpoint_slot_mapping: torch.Tensor | None = None
 
 
 _CONTEXT = Context()
@@ -55,6 +56,7 @@ def set_context(
         block_tables=None,
         delta_net_cache_slot_ids=None,
         is_warmup=False,
+        state_checkpoint_slot_mapping=None
 ):
     import dbg
     if dbg._USE_MIXED_SCHEDULE:
@@ -66,6 +68,7 @@ def set_context(
             delta_net_cache_slot_ids=delta_net_cache_slot_ids,
             is_warmup=is_warmup,
             block_tables=block_tables,
+            state_checkpoint_slot_mapping=state_checkpoint_slot_mapping
         )
     else:
         global _CONTEXT

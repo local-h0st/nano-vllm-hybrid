@@ -33,6 +33,16 @@ class Sequence:
         self.ignore_eos = sampling_params.ignore_eos
         self.delta_net_cache_slot_id = -1
         self.delta_net_cache_has_reset = False
+        self.state_ckpts: list[int] = []    # -2 是默认占位符号，-1 代表分配失败了，非负整数代表槽位
+
+    def last_state_ckpt_idx(self) -> tuple[int | None, int]:
+        last_scheduled, slot = None, -1
+        for i in range(len(self.state_ckpts) - 1, -1, -1):
+            slot = self.state_ckpts[i]
+            if slot >= -1:
+                last_scheduled = i
+                break
+        return last_scheduled, slot
 
     def __len__(self):
         return self.num_tokens

@@ -72,7 +72,7 @@ class BlockManager:
             return -1
 
         import dbg
-        if dbg._BANNED_PREFIX_CACHE:
+        if not dbg._USE_PREFIX_CACHE:
             return 0
 
         return num_cached_blocks
