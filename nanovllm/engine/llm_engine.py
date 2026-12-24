@@ -80,8 +80,10 @@ class LLMEngine:
             self.add_request(prompt, sp)
         outputs = {}
         prefill_peak = decode_peak = total_peak = 0.
-        step = 0
+        step = 1
+        print("\nstart generate()\n########")
         while not self.is_finished():
+            print(f"step: {step}")
             t = perf_counter()
 
             import dbg
@@ -99,13 +101,14 @@ class LLMEngine:
             decode_peak = decode_throughput if decode_throughput > decode_peak else decode_peak
             total_throughput = prefill_throughput + decode_throughput
             total_peak = total_throughput if total_throughput > total_peak else total_peak
-            pbar.set_postfix({
-                "Step": f"{step}",
-                "Budget": f"{num_prefill_tokens + num_decode_tokens} of budget {self.scheduler.max_num_batched_tokens} = (p){num_prefill_tokens} + (d){num_decode_tokens}",
-                "Prefill": f"{int(prefill_throughput)}tok/s (Peak {int(prefill_peak)})",
-                "Decode": f"{int(decode_throughput)}tok/s (Peak {int(decode_peak)})",
-                "Total": f"{int(total_throughput)}tok/s (Peak {int(total_peak)})",
-            })
+            print(f"Budget {num_prefill_tokens + num_decode_tokens} of budget {self.scheduler.max_num_batched_tokens} = (p){num_prefill_tokens} + (d){num_decode_tokens}\n")
+            # pbar.set_postfix({
+            #     "Step": f"{step}",
+            #     "Budget": f"{num_prefill_tokens + num_decode_tokens} of budget {self.scheduler.max_num_batched_tokens} = (p){num_prefill_tokens} + (d){num_decode_tokens}",
+            #     "Prefill": f"{int(prefill_throughput)}tok/s (Peak {int(prefill_peak)})",
+            #     "Decode": f"{int(decode_throughput)}tok/s (Peak {int(decode_peak)})",
+            #     "Total": f"{int(total_throughput)}tok/s (Peak {int(total_peak)})",
+            # })
             step += 1
 
             for seq_id, token_ids in output:

@@ -178,9 +178,11 @@ class ModelRunner:
         else:
             num_full_attn_layers = hf_config.num_hidden_layers
         block_bytes = 2 * num_full_attn_layers * self.block_size * num_kv_heads * head_dim * hf_config.dtype.itemsize
-        config.num_kvcache_blocks = int(total * config.gpu_memory_utilization - used - peak + current) // block_bytes
+        if config.num_kvcache_blocks == -1:
+            config.num_kvcache_blocks = int(total * config.gpu_memory_utilization - used - peak + current) // block_bytes
+        else:
+            assert config.num_kvcache_blocks > 0
 
-        # config.num_kvcache_blocks = 20    # test preempt
         import dbg
         dbg.d(
             num_kvcache_blocks=config.num_kvcache_blocks,
@@ -315,11 +317,13 @@ class ModelRunner:
             delta_net_cache_slot_ids.append(seq.delta_net_cache_slot_id)
             if seq.delta_net_cache_slot_id != -1 and not seq.delta_net_cache_has_reset:
                 assert seq.is_prefill
-                assert seq.num_cached_tokens == 0
-                self.delta_net_cache[0][:, seq.delta_net_cache_slot_id, ...].zero_()
-                self.delta_net_cache[1][:, seq.delta_net_cache_slot_id, ...].zero_()
+                if seq.delta_net_cache_slot_id_copy_from >= 0:
+                    self.delta_net_cache[0][:, seq.delta_net_cache_slot_id, ...] = self.delta_net_cache[0][:, seq.delta_net_cache_slot_id_copy_from, ...]
+                    self.delta_net_cache[1][:, seq.delta_net_cache_slot_id, ...] = self.delta_net_cache[1][:, seq.delta_net_cache_slot_id_copy_from, ...]
+                else:
+                    self.delta_net_cache[0][:, seq.delta_net_cache_slot_id, ...].zero_()
+                    self.delta_net_cache[1][:, seq.delta_net_cache_slot_id, ...].zero_()
                 seq.delta_net_cache_has_reset = True
-
             # 准备两个 slot mapping
             seq_state_ckpt_slot_mapping = [-1 for _ in range(seq.num_scheduled_tokens)]
             if not seq.block_table:    # warmup 因为这个时候还没有分配 kv block，需要测峰值显存，所以不能往下走
@@ -330,9 +334,17 @@ class ModelRunner:
                 for i in range(start_block, end_block): # 把所有 scheduled 的 tokens 需要写入的 kv cache slots 全部列出来
                     slot_start = seq.block_table[i] * self.block_size + start % self.block_size if i == start_block else seq.block_table[i] * self.block_size   # page base addr + offset
                     slot_end = seq.block_table[i] * self.block_size + end - i * self.block_size if i == end_block - 1 else seq.block_table[i] * self.block_size + self.block_size
-                    slot_mapping.extend(range(slot_start, slot_end))
 
-                    if seq.state_ckpts[i] > -1:
+                    mapping = list(range(slot_start, slot_end))
+                    if seq.is_prefill:
+                        if seq.num_kv_only_tokens != 0:
+                            assert (seq.num_kv_only_tokens + seq.num_cached_tokens) % self.block_size == 0
+                            last_kv_only_block = (seq.num_kv_only_tokens + seq.num_cached_tokens) // self.block_size - 1
+                            if i <= last_kv_only_block:
+                                mapping = [-1 for _ in range(slot_start, slot_end)]
+                    slot_mapping.extend(mapping)
+
+                    if seq.state_ckpts[i] >= 0:
                         idx = (i + 1) * seq.block_size - 1 - seq.num_cached_tokens
                         if idx >= seq.num_scheduled_tokens:    # 说明这是最后一个 kv block 且没填满
                             break

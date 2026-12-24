@@ -1,7 +1,8 @@
 from collections import deque
 
 from nanovllm.config import Config
-from nanovllm.engine.sequence import Sequence, SequenceStatus
+from nanovllm.engine.cache_manager import CacheManager
+from nanovllm.engine.sequence import Sequence, SequenceStatus, SeqStateCkptStatus
 from nanovllm.engine.block_manager import BlockManager
 from nanovllm.engine.slot_manager import SlotManager
 
@@ -13,8 +14,10 @@ class Scheduler:
         self.max_num_batched_tokens = config.max_num_batched_tokens
         self.eos = config.eos
         self.block_size = config.kvcache_block_size
-        self.block_manager = BlockManager(config.num_kvcache_blocks, config.kvcache_block_size)
-        self.slot_manager = SlotManager(config.num_delta_net_cache_slots) if config.hf_config.model_type=="qwen3_5_text" else None
+        # self.block_manager = BlockManager(config.num_kvcache_blocks, config.kvcache_block_size)
+        # self.slot_manager = SlotManager(config.num_delta_net_cache_slots) if config.hf_config.model_type=="qwen3_5_text" else None
+        self.has_gdn = True if config.hf_config.model_type=="qwen3_5_text" else False
+        self.cache_manager = CacheManager(config.num_kvcache_blocks, config.kvcache_block_size, config.num_delta_net_cache_slots, self.has_gdn)
         self.waiting: deque[Sequence] = deque()
         self.running: deque[Sequence] = deque()
 
@@ -24,7 +27,8 @@ class Scheduler:
     def add(self, seq: Sequence):
         self.waiting.append(seq)
 
-    def schedule_state_ckpts(self, seqs: list[Sequence]):
+
+    def schedule_state_ckpts(self, seqs: list[Sequence]):   # TODO 多了 kv only 之后应该有问题
         for seq in seqs:
             cached_length = seq.num_cached_tokens
             so_far_length = seq.num_scheduled_tokens + seq.num_cached_tokens
@@ -33,20 +37,27 @@ class Scheduler:
             assert step > 0
             if seq.is_prefill:
                 scheduled_positions = [step, step * 2]  # 是个数不是下标
+                print(f"seq {seq.seq_id} prefill scheduled positions: {scheduled_positions}")
                 for n in scheduled_positions:
                     if cached_length < n * seq.block_size <= so_far_length:
-                        self.slot_manager.may_allocate_state_ckpt_slot(seq, align_kv_block_id=n-1)
+                        self.cache_manager.schedule_seq_state_ckpt(seq, align_kv_block_id=n-1)
             else:   # decode
                 num_cached_full_kv_blocks = cached_length // seq.block_size
                 num_so_far_full_kv_blocks = so_far_length // seq.block_size
                 if so_far_length % seq.block_size == 0:
                     assert num_cached_full_kv_blocks == num_so_far_full_kv_blocks - 1
                     last_scheduled, _ = seq.last_state_ckpt_idx()
+                    align_kv_block_id = None
                     if last_scheduled is None:
-                        self.slot_manager.may_allocate_state_ckpt_slot(seq, align_kv_block_id=-1)
+                        align_kv_block_id = -1
                     else:
                         if num_so_far_full_kv_blocks - last_scheduled > step:
-                            self.slot_manager.may_allocate_state_ckpt_slot(seq, align_kv_block_id=-1)
+                            align_kv_block_id = -1
+                    if align_kv_block_id is not None:
+                        self.cache_manager.schedule_seq_state_ckpt(seq, align_kv_block_id=-1)
+
+                        positions = [idx + 1 for idx, pos in enumerate(seq.state_ckpts) if pos >= 0]
+                        print(f"seq {seq.seq_id} decode scheduled positions: {positions}")
 
     def schedule_mixed(self) -> list[Sequence]:    # decode 优先，和 vllm 保持一致
         scheduled_seqs = []
@@ -57,18 +68,18 @@ class Scheduler:
             if remaining == 0:
                 break
             seq = self.running.popleft()
-            while not self.block_manager.can_append(seq):
+            while not self.cache_manager.kv_block_can_append(seq):
                 if self.running:
                     self.preempt(self.running.pop())
                 else:
                     self.preempt(seq)
                     break
             else:
+                assert seq.num_kv_only_tokens == 0
                 num_batched_tokens += 1
                 seq.num_scheduled_tokens = 1
                 seq.is_prefill = False
-                self.block_manager.may_append(seq)
-                self.slot_manager.may_extend_state_ckpts(seq) if self.slot_manager else None
+                self.cache_manager.may_extend(seq)
                 scheduled_seqs.append(seq)
         if scheduled_seqs:
             self.running.extendleft(reversed(scheduled_seqs))
@@ -78,17 +89,12 @@ class Scheduler:
             if remaining == 0:
                 break
             seq = self.waiting[0]
-            if not seq.block_table: # new prefill 一次直接把全部长度所需要的 Block 直接分配好，而不是按需分配，简化管理
-                num_cached_blocks = self.block_manager.can_allocate(seq)
-                if num_cached_blocks == -1 or (self.slot_manager and not self.slot_manager.can_allocate()):
+            if not seq.block_table: # new prefill 一次直接把全部长度所需要的 Block 直接分配好，而不是按需分配，简化管理, chunked prefill part 不用额外逻辑
+                ok, num_cached_blocks, num_real_hit_blocks = self.cache_manager.can_allocate_and_cache_hit(seq)
+                if not ok:
                     break
-                self.block_manager.allocate(seq, num_cached_blocks)
-                if self.slot_manager:
-                    self.slot_manager.allocate_slot(seq)
-                    self.slot_manager.may_extend_state_ckpts(seq)
-                num_tokens = seq.num_tokens - num_cached_blocks * self.block_size
-            else:   # chunked prefill part
-                num_tokens = seq.num_tokens - seq.num_cached_tokens
+                self.cache_manager.prefill_allocate(seq, num_cached_blocks, num_real_hit_blocks)
+            num_tokens = seq.num_tokens - seq.num_cached_tokens
             seq.num_scheduled_tokens = min(num_tokens, remaining)
             num_batched_tokens += seq.num_scheduled_tokens
             if seq.num_cached_tokens + seq.num_scheduled_tokens == seq.num_tokens:
@@ -97,65 +103,25 @@ class Scheduler:
                 self.running.append(seq)
             scheduled_seqs.append(seq)
 
-        self.schedule_state_ckpts(scheduled_seqs) if self.slot_manager else None
+        self.schedule_state_ckpts(scheduled_seqs) if self.has_gdn else None
+
+
+        from dbg import d
+        for seq in scheduled_seqs:
+            if seq.is_prefill:
+                d(
+                    msg=f"sequence id: {seq.seq_id} prefill={seq.is_prefill}",
+                    scheduled=seq.num_scheduled_tokens,
+                    cached=seq.num_cached_tokens,
+                    only_kv=seq.num_kv_only_tokens,
+                    has_reset=seq.delta_net_cache_has_reset,
+                    copied_from=seq.delta_net_cache_slot_id_copy_from
+                )
+        d(msg=f"slot_ref_count: {self.cache_manager.slot_manager.slot_ref_count}")
+        d(msg=f"used_slot_ids: {self.cache_manager.slot_manager.used_slot_ids}")
+
 
         return scheduled_seqs
-
-    def schedule(self) -> tuple[list[Sequence], bool]:
-        scheduled_seqs = []
-        num_batched_tokens = 0
-
-        # prefill
-        while self.waiting and len(scheduled_seqs) < self.max_num_seqs:
-            seq = self.waiting[0]
-            remaining = self.max_num_batched_tokens - num_batched_tokens
-            if remaining == 0:
-                break
-            if not seq.block_table:
-                if self.slot_manager:   # models that have liner attention
-                    assert seq.delta_net_cache_slot_id == -1
-                    if not self.slot_manager.can_allocate():
-                        break
-                num_cached_blocks = self.block_manager.can_allocate(seq)
-                if num_cached_blocks == -1:
-                    break
-                num_tokens = seq.num_tokens - num_cached_blocks * self.block_size
-            else:
-                num_tokens = seq.num_tokens - seq.num_cached_tokens
-            if remaining < num_tokens and scheduled_seqs:  # only allow chunked prefill for the first seq
-                break
-            if not seq.block_table:
-                self.block_manager.allocate(seq, num_cached_blocks)
-                if self.slot_manager:
-                    self.slot_manager.allocate_slot(seq)
-            seq.num_scheduled_tokens = min(num_tokens, remaining)
-            num_batched_tokens += seq.num_scheduled_tokens
-            if seq.num_cached_tokens + seq.num_scheduled_tokens == seq.num_tokens:
-                seq.status = SequenceStatus.RUNNING
-                self.waiting.popleft()
-                self.running.append(seq)
-            scheduled_seqs.append(seq)
-
-        if scheduled_seqs:
-            return scheduled_seqs, True
-
-        # decode
-        while self.running and len(scheduled_seqs) < self.max_num_seqs:
-            seq = self.running.popleft()
-            while not self.block_manager.can_append(seq):
-                if self.running:
-                    self.preempt(self.running.pop())
-                else:
-                    self.preempt(seq)
-                    break
-            else:
-                seq.num_scheduled_tokens = 1
-                seq.is_prefill = False
-                self.block_manager.may_append(seq)
-                scheduled_seqs.append(seq)
-        assert scheduled_seqs
-        self.running.extendleft(reversed(scheduled_seqs))
-        return scheduled_seqs, False
 
     def preempt(self, seq: Sequence):
         import dbg
@@ -163,39 +129,20 @@ class Scheduler:
 
         seq.status = SequenceStatus.WAITING
         seq.is_prefill = True
-        self.block_manager.deallocate(seq)
-        self.slot_manager.deallocate_slot(seq) if self.slot_manager else None
+        self.cache_manager.deallocate(seq)
         self.waiting.appendleft(seq)
-
-    def postprocess(self, seqs: list[Sequence], token_ids: list[int], is_prefill: bool):
-        for seq, token_id in zip(seqs, token_ids):
-            self.block_manager.hash_blocks(seq)
-            seq.num_cached_tokens += seq.num_scheduled_tokens
-            seq.num_scheduled_tokens = 0
-            if is_prefill and seq.num_cached_tokens < seq.num_tokens:
-                continue
-            seq.append_token(token_id)
-            if (not seq.ignore_eos and token_id == self.eos) or seq.num_completion_tokens == seq.max_tokens:
-                seq.status = SequenceStatus.FINISHED
-                self.block_manager.deallocate(seq)
-                if self.slot_manager:
-                    self.slot_manager.deallocate_slot(seq)
-                self.running.remove(seq)
-
 
 
     def postprocess_mixed(self, seqs: list[Sequence], token_ids: list[int]):
         for seq, token_id in zip(seqs, token_ids):
-            self.block_manager.hash_blocks(seq)
+            self.cache_manager.hash_blocks(seq)
             seq.num_cached_tokens += seq.num_scheduled_tokens
+            seq.num_kv_only_tokens = max(0, seq.num_kv_only_tokens - seq.num_scheduled_tokens)
             seq.num_scheduled_tokens = 0
             if seq.is_prefill and seq.num_cached_tokens < seq.num_tokens:   # chunked prefill
                 continue
             seq.append_token(token_id)
             if (not seq.ignore_eos and token_id == self.eos) or seq.num_completion_tokens == seq.max_tokens:
                 seq.status = SequenceStatus.FINISHED
-                self.block_manager.deallocate(seq)
-                if self.slot_manager:
-                    self.slot_manager.deallocate_slot(seq)
-                    self.slot_manager.deallocate_state_ckpt_slots(seq)
+                self.cache_manager.deallocate(seq)
                 self.running.remove(seq)

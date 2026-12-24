@@ -1,5 +1,5 @@
 from copy import copy
-from enum import Enum, auto
+from enum import Enum, auto, IntEnum
 from itertools import count
 
 import torch
@@ -11,6 +11,11 @@ class SequenceStatus(Enum):
     WAITING = auto()
     RUNNING = auto()
     FINISHED = auto()
+
+class SeqStateCkptStatus(IntEnum):
+    # -2 是默认占位符号，-1 代表分配失败了，非负整数代表槽位
+    UNPLANNED = -2
+    FAILED = -1
 
 
 class Sequence:
@@ -33,7 +38,9 @@ class Sequence:
         self.ignore_eos = sampling_params.ignore_eos
         self.delta_net_cache_slot_id = -1
         self.delta_net_cache_has_reset = False
-        self.state_ckpts: list[int] = []    # -2 是默认占位符号，-1 代表分配失败了，非负整数代表槽位
+        self.state_ckpts: list[int | SeqStateCkptStatus] = []
+        self.num_kv_only_tokens = 0 # 前缀命中时有一部分 block 只有 kv cache 没有 gdn 状态，在 decode 阶段它应该始终 = 0
+        self.delta_net_cache_slot_id_copy_from: int = -1
 
     def last_state_ckpt_idx(self) -> tuple[int | None, int]:
         last_scheduled, slot = None, -1
