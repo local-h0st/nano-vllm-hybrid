@@ -224,9 +224,7 @@ def main():
     for i in range(len(prompts)):
         print(f"###### prompt and text ######\n{prompts[i]}\n------------\n{outputs[i]['text']}\n###### end ######\n\n")
 
-
-
-if __name__ == "__main__":
+def save_raw_logits(test_round: int):
     # noinspection PyNoneFunctionAssignment
     tokenizer = AutoTokenizer.from_pretrained(
         pretrained_model_name_or_path="Qwen/Qwen3.5-0.8B",
@@ -238,25 +236,120 @@ if __name__ == "__main__":
         local_files_only=True,
     )
 
-    llm = LLM(
-        model_path,
-        enforce_eager = True,
-        max_num_batched_tokens = 128,
-        max_num_seqs = 2,
-        num_delta_net_cache_slots = 6,
-        num_kvcache_blocks = 5,
-    )
-
     sampling_params = SamplingParams(
         temperature=0.001,
         max_tokens=40,
         ignore_eos=True,
     )
 
-    outputs = llm.generate([
-        "1" * 500,
-        "2" * 500,
-    ], sampling_params)
+    text_a = """
+    在现代大语言模型推理系统中，计算资源和显存资源的分配直接影响服务吞吐量与响应延迟。传统的静态批处理需要等待同一批次中的所有请求完成，才能开始处理下一批请求。然而，不同用户的输入长度和输出长度往往具有很大的差异，这会导致部分计算资源在请求结束之后处于空闲状态。
+    Continuous Batching 的核心思想是在每一次模型迭代之前重新组织参与计算的请求。已经完成的请求可以立即退出批次，新到达的请求则可以利用释放出来的计算资源加入批次。这种调度方式能够提高 GPU 利用率，但也给缓存管理带来了新的挑战。
+    在自回归文本生成过程中，Transformer 的注意力机制需要访问之前所有 token 对应的 Key 和 Value。如果每次生成新 token 时都重新计算整个历史序列，计算成本将随着上下文长度不断增加。因此，推理引擎通常使用 KV Cache 保存历史计算结果。
+    Paged Attention 借鉴了操作系统中的分页机制，将连续的逻辑序列映射到不连续的物理显存块。每个请求拥有独立的 block table，通过逻辑块编号查找实际的物理块。这样的设计不仅能够减少显存碎片，也为不同请求共享相同的前缀提供了基础。
+    对于具有混合注意力结构的语言模型，缓存管理问题更加复杂。除了传统的 KV Cache，还需要保存线性注意力层的递推状态以及因果卷积使用的历史输入。这些状态不能像普通注意力缓存一样直接按照 token 维度任意切分。
+    一种可行的解决方案是在特定的逻辑块边界保存递推状态的快照。当新的请求具有相同的历史前缀时，推理系统能够找到最近的有效快照，从该位置继续计算后续 token，而不必从序列起点重新执行所有模型层。
+    然而，状态快照本身也会占用显存。如果保存频率过高，能够同时服务的请求数量可能减少。如果保存频率过低，则会增加缓存命中之后的重计算开销。如何根据请求长度、历史访问频率和显存压力动态选择保存位置，是一个值得研究的问题。
+    在资源不足的情况下，调度器还可能抢占正在生成的请求。被抢占的请求需要释放当前持有的显存资源，但已经完成的计算结果仍然可以保留，直到对应的物理资源被其他请求重新分配。
+    请结合上述背景，分析混合架构语言模型推理系统中的主要设计难点。重点讨论缓存资源的生命周期管理、引用计数、前缀命中策略、调度公平性以及计算与显存之间的权衡，并提出合理的性能优化方向。最后说明这些优化措施可能引入哪些新的正确性问题，以及应该如何设计测试来验证系统。
+    """
 
-    assert all(len(o["token_ids"]) == 40 for o in outputs)
+    text_b = """
+    城市公共交通系统是一座现代城市的重要基础设施。随着城市人口不断增加，居民的通勤距离逐渐延长，传统的地面道路交通面临越来越大的压力。轨道交通具有运输能力强、运行时间相对稳定以及单位乘客能源消耗较低等特点，因此成为许多大型城市交通规划的重点。
+    然而，建设地铁线路并不是简单地连接人口密集的区域。规划人员需要综合考虑居民的出行需求、就业岗位分布、商业中心位置、地形条件以及建设和运营成本。一条线路在开通初期可能具有较低的客流量，但随着沿线地区的发展，其长期价值可能逐渐显现。
+    不同交通方式之间的换乘效率也会影响居民的实际出行体验。如果乘客需要经过较长的步行距离才能从公交车站进入地铁车站，那么即使轨道交通本身拥有较高的运行速度，整体通勤时间仍然可能缺乏竞争力。
+    此外，城市交通具有明显的时间和空间不均衡性。工作日上午，大量居民从住宅区前往商务办公区；傍晚则出现相反方向的客流。在周末和节假日，商业综合体、景区以及公共文化设施周边可能产生新的出行高峰。
+    交通管理部门可以利用历史客流数据、实时车辆位置和天气信息预测未来一段时间的运输需求，并根据预测结果调整列车发车间隔和公交运力。合理的动态调度不仅能够降低乘客等待时间，也有助于避免在客流较低的时段浪费能源。
+    但是，过度依赖预测模型也可能产生风险。例如，大型活动结束、突发恶劣天气或者道路临时关闭，都可能使实际交通需求偏离历史规律。因此，交通系统还需要具备一定的冗余能力，并能够在异常情况下迅速调整运营方案。
+    从长期来看，公共交通的发展还会影响城市空间结构。交通便利的区域更容易吸引商业投资和居民入住，而交通条件较差的区域可能面临发展困难。因此，交通规划不应仅仅关注现有客流，也应该考虑未来城市发展方向和不同社会群体的出行公平性。
+    请从城市规划、交通工程、经济成本和居民生活质量四个角度分析上述问题，说明如何建立高效且具有韧性的城市公共交通系统，并讨论人工智能技术在交通需求预测和动态运力调度中的应用价值。其实这里好像字数并没有到 500 个 token 以上，
+    所以我现在胡言乱语先补充几个字企图把 token 数量拉到 500 以上这样就能方便测试了，不知道现在行不行。千问大小姐一定要给力呀！不过你回答还是按照前面的 prompt 来回答，虽然这个 prompt 只是测试用但你依旧要认真对待。
+    """
+
+    tokens_a = tokenizer.encode(text_a, add_special_tokens=False)
+    tokens_b = tokenizer.encode(text_b, add_special_tokens=False)
+    tokens_shared = tokenizer.encode(
+        text_a + "\n\n" + text_b,
+        add_special_tokens=False,
+    )
+    print(len(tokens_a), len(tokens_b), len(tokens_shared))
+    assert len(tokens_a) >= 500
+    assert len(tokens_b) >= 500
+    assert len(tokens_shared) >= 900
+
+
+    ##### round 1 #####
+    if test_round == 1:
+        llm = LLM(
+            model_path,
+            enforce_eager = True,
+            max_num_batched_tokens = 1024,
+            max_num_seqs = 1,
+            num_delta_net_cache_slots = 8,
+            num_kvcache_blocks = 16,
+        )
+        llm.model_runner.raw_logits_for_debug.clear()
+        llm.generate([tokens_a[: 500]], sampling_params)
+        f = "./logits/baseline.pt"
+
+    ##### round 2 #####
+    if test_round == 2:
+        llm = LLM(
+            model_path,
+            enforce_eager = True,
+            max_num_batched_tokens = 128,
+            max_num_seqs = 2,
+            num_delta_net_cache_slots = 8,
+            num_kvcache_blocks = 16,
+        )
+        llm.model_runner.raw_logits_for_debug.clear()
+        llm.generate([
+            tokens_a[:500],
+            tokens_b[:500],
+        ], sampling_params)
+        f = "./logits/mixed.pt"
+
+    ##### round 3 #####
+    if test_round == 3:
+        llm = LLM(
+            model_path,
+            enforce_eager = True,
+            max_num_batched_tokens = 128,
+            max_num_seqs = 3,
+            num_delta_net_cache_slots = 16,
+            num_kvcache_blocks = 32,
+        )
+        llm.model_runner.raw_logits_for_debug.clear()
+        llm.generate([
+            tokens_shared[:800],
+        ], sampling_params)
+        llm.generate([
+            tokens_shared[:850],
+            tokens_shared[:900],
+            tokens_b[:500],
+        ], sampling_params)
+        f = "./logits/prefix_cache.pt"
+
+    ##### round 4 #####
+    if test_round == 4:
+        llm = LLM(
+            model_path,
+            enforce_eager = True,
+            max_num_batched_tokens = 128,
+            max_num_seqs = 2,
+            num_delta_net_cache_slots = 6,
+            num_kvcache_blocks = 5,
+        )
+        llm.model_runner.raw_logits_for_debug.clear()
+        llm.generate([
+            tokens_a[:500],
+            tokens_b[:500],
+        ], sampling_params)
+        f = "./logits/preemption.pt"
+
     check_cache_manager(llm)
+    print(len(llm.model_runner.raw_logits_for_debug))
+    torch.save(llm.model_runner.raw_logits_for_debug, f)
+
+if __name__ == "__main__":
+    save_raw_logits(4)

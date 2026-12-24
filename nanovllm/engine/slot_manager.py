@@ -1,9 +1,5 @@
 from collections import deque
 
-from nanovllm.engine.sequence import Sequence, SeqStateCkptStatus
-
-
-# Delta Net Cache Slot Manager
 
 class SlotManager:
     def __init__(self, num_slots: int):

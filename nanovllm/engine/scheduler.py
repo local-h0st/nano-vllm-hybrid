@@ -3,9 +3,6 @@ from collections import deque
 from nanovllm.config import Config
 from nanovllm.engine.cache_manager import CacheManager
 from nanovllm.engine.sequence import Sequence, SequenceStatus, SeqStateCkptStatus
-from nanovllm.engine.block_manager import BlockManager
-from nanovllm.engine.slot_manager import SlotManager
-
 
 class Scheduler:
 
@@ -37,7 +34,7 @@ class Scheduler:
             assert step > 0
             if seq.is_prefill:
                 scheduled_positions = [step, step * 2]  # 是个数不是下标
-                print(f"seq {seq.seq_id} prefill scheduled positions: {scheduled_positions}")
+                # print(f"seq {seq.seq_id} prefill scheduled positions: {scheduled_positions}")
                 for n in scheduled_positions:
                     if cached_length < n * seq.block_size <= so_far_length:
                         self.cache_manager.schedule_seq_state_ckpt(seq, align_kv_block_id=n-1)
@@ -57,7 +54,7 @@ class Scheduler:
                         self.cache_manager.schedule_seq_state_ckpt(seq, align_kv_block_id=-1)
 
                         positions = [idx + 1 for idx, pos in enumerate(seq.state_ckpts) if pos >= 0]
-                        print(f"seq {seq.seq_id} decode scheduled positions: {positions}")
+                        # print(f"seq {seq.seq_id} decode scheduled positions: {positions}")
 
     def schedule_mixed(self) -> list[Sequence]:    # decode 优先，和 vllm 保持一致
         scheduled_seqs = []
@@ -106,27 +103,26 @@ class Scheduler:
         self.schedule_state_ckpts(scheduled_seqs) if self.has_gdn else None
 
 
-        from dbg import d
-        for seq in scheduled_seqs:
-            if seq.is_prefill:
-                d(
-                    msg=f"sequence id: {seq.seq_id} prefill={seq.is_prefill}",
-                    scheduled=seq.num_scheduled_tokens,
-                    cached=seq.num_cached_tokens,
-                    only_kv=seq.num_kv_only_tokens,
-                    has_reset=seq.delta_net_cache_has_reset,
-                    copied_from=seq.delta_net_cache_slot_id_copy_from
-                )
-        d(msg=f"slot_ref_count: {self.cache_manager.slot_manager.slot_ref_count}")
-        d(msg=f"used_slot_ids: {self.cache_manager.slot_manager.used_slot_ids}")
+        # from dbg import d
+        # for seq in scheduled_seqs:
+        #     if seq.is_prefill:
+        #         d(
+        #             msg=f"sequence id: {seq.seq_id} prefill={seq.is_prefill}",
+        #             scheduled=seq.num_scheduled_tokens,
+        #             cached=seq.num_cached_tokens,
+        #             only_kv=seq.num_kv_only_tokens,
+        #             has_reset=seq.delta_net_cache_has_reset,
+        #             copied_from=seq.delta_net_cache_slot_id_copy_from
+        #         )
+        # d(msg=f"slot_ref_count: {self.cache_manager.slot_manager.slot_ref_count}")
+        # d(msg=f"used_slot_ids: {self.cache_manager.slot_manager.used_slot_ids}")
 
 
         return scheduled_seqs
 
     def preempt(self, seq: Sequence):
-        import dbg
-        dbg.d(preempt=seq.seq_id)
-
+        # from dbg import d
+        # d(preempt=seq.seq_id)
         seq.status = SequenceStatus.WAITING
         seq.is_prefill = True
         self.cache_manager.deallocate(seq)

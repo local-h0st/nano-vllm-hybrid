@@ -17,6 +17,7 @@ from loguru import logger
 class ModelRunner:
 
     def __init__(self, config: Config, rank: int, event: Event | list[Event]):
+        self.raw_logits_for_debug = []
         self.config = config
         hf_config = config.hf_config
         self.block_size = config.kvcache_block_size
@@ -418,9 +419,23 @@ class ModelRunner:
         input_ids, positions = self.prepare_forward_mixed(seqs)
         temperatures = self.prepare_sample(seqs) if self.rank == 0 else None
         logits = self.run_model_mixed(input_ids, positions)
+        self.record_raw_logits(seqs, logits)
         token_ids = self.sampler(logits, temperatures).tolist() if self.rank == 0 else None
         reset_context()
         return token_ids
+
+    def record_raw_logits(self, seqs: list[Sequence], logits: torch.Tensor):
+        for seq, seq_logits in zip(seqs, logits):
+            end = seq.num_cached_tokens + seq.num_scheduled_tokens
+            if seq.is_prefill and end < seq.num_tokens:
+                continue
+            self.raw_logits_for_debug.append({
+                "seq_id": seq.seq_id,
+                "token_ids": seq.token_ids[:end],
+                "logits": seq_logits.to(device="cpu", dtype=torch.float32)
+            })
+
+
 
     @torch.inference_mode()
     def capture_cudagraph(self):

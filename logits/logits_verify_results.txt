@@ -1,0 +1,402 @@
+/home/sail/miniforge3/envs/nanovllm/bin/python /home/sail/projects/nano-vllm/qwen_3_5_hf_implementation.py
+Loading weights: 100%|██████████| 320/320 [00:00<00:00, 3057.61it/s]
+[transformers] `causal_conv1d_fn` is falling back to its reference PyTorch implementation because `causal_conv1d` is not installed. This is correct but much slower; install `causal_conv1d` for the optimized kernel.
+[transformers] `chunk_gated_delta_rule` is falling back to its reference PyTorch implementation because `flash-linear-attention` is not installed. This is correct but much slower; install `flash-linear-attention` for the optimized kernel.
+seq=  1, len= 500, max=0.187500, mean=0.029919, cos=0.99988359, top1=True, top10=10/10
+seq=  1, len= 501, max=0.437500, mean=0.036605, cos=0.99986023, top1=True, top10=10/10
+seq=  1, len= 502, max=0.156250, mean=0.025723, cos=0.99990296, top1=True, top10=10/10
+seq=  1, len= 503, max=0.187500, mean=0.027553, cos=0.99991322, top1=True, top10=10/10
+seq=  1, len= 504, max=0.187500, mean=0.028091, cos=0.99989533, top1=True, top10=10/10
+seq=  1, len= 505, max=0.171875, mean=0.027786, cos=0.99991798, top1=True, top10=9/10
+seq=  1, len= 506, max=0.140625, mean=0.024189, cos=0.99991888, top1=True, top10=10/10
+seq=  1, len= 507, max=0.250000, mean=0.028808, cos=0.99988151, top1=True, top10=10/10
+seq=  1, len= 508, max=0.156250, mean=0.026966, cos=0.99991733, top1=True, top10=10/10
+seq=  1, len= 509, max=0.250000, mean=0.047098, cos=0.99977076, top1=True, top10=9/10
+seq=  1, len= 510, max=0.187500, mean=0.028777, cos=0.99990398, top1=True, top10=10/10
+seq=  1, len= 511, max=0.180664, mean=0.030420, cos=0.99986404, top1=True, top10=10/10
+seq=  1, len= 512, max=0.187500, mean=0.029665, cos=0.99985439, top1=True, top10=10/10
+seq=  1, len= 513, max=0.250000, mean=0.035715, cos=0.99980092, top1=True, top10=10/10
+seq=  1, len= 514, max=0.315430, mean=0.047764, cos=0.99981999, top1=True, top10=10/10
+seq=  1, len= 515, max=0.500000, mean=0.064092, cos=0.99952495, top1=True, top10=9/10
+seq=  1, len= 516, max=0.289062, mean=0.049525, cos=0.99978852, top1=True, top10=10/10
+seq=  1, len= 517, max=0.250000, mean=0.038833, cos=0.99979931, top1=True, top10=10/10
+seq=  1, len= 518, max=0.250000, mean=0.036256, cos=0.99987847, top1=True, top10=10/10
+seq=  1, len= 519, max=0.290894, mean=0.038697, cos=0.99987859, top1=True, top10=10/10
+seq=  1, len= 520, max=0.234375, mean=0.037485, cos=0.99991167, top1=True, top10=10/10
+seq=  1, len= 521, max=0.250000, mean=0.036307, cos=0.99989629, top1=True, top10=10/10
+seq=  1, len= 522, max=0.250000, mean=0.037222, cos=0.99985713, top1=True, top10=10/10
+seq=  1, len= 523, max=0.250000, mean=0.037111, cos=0.99981594, top1=True, top10=10/10
+seq=  1, len= 524, max=0.218750, mean=0.045207, cos=0.99977213, top1=True, top10=10/10
+seq=  1, len= 525, max=0.242188, mean=0.043507, cos=0.99981403, top1=True, top10=10/10
+seq=  1, len= 526, max=0.281250, mean=0.047696, cos=0.99983048, top1=True, top10=10/10
+seq=  1, len= 527, max=0.203125, mean=0.032973, cos=0.99985707, top1=True, top10=10/10
+seq=  1, len= 528, max=0.234375, mean=0.038852, cos=0.99979806, top1=True, top10=10/10
+seq=  1, len= 529, max=0.218750, mean=0.036123, cos=0.99987191, top1=True, top10=10/10
+seq=  1, len= 530, max=0.218750, mean=0.034927, cos=0.99984211, top1=True, top10=10/10
+seq=  1, len= 531, max=0.265625, mean=0.048736, cos=0.99974817, top1=True, top10=10/10
+seq=  1, len= 532, max=0.292969, mean=0.043981, cos=0.99978191, top1=True, top10=9/10
+seq=  1, len= 533, max=0.218750, mean=0.035402, cos=0.99985176, top1=True, top10=9/10
+seq=  1, len= 534, max=0.203125, mean=0.039168, cos=0.99981791, top1=True, top10=10/10
+seq=  1, len= 535, max=0.187500, mean=0.029446, cos=0.99988961, top1=True, top10=9/10
+seq=  1, len= 536, max=0.187500, mean=0.032415, cos=0.99990100, top1=True, top10=10/10
+seq=  1, len= 537, max=0.218750, mean=0.037420, cos=0.99986732, top1=True, top10=10/10
+seq=  1, len= 538, max=0.250000, mean=0.035464, cos=0.99985385, top1=True, top10=10/10
+seq=  1, len= 539, max=0.218750, mean=0.032302, cos=0.99989212, top1=True, top10=10/10
+
+===== baseline =====
+Total records: 40
+Max error: 0.5
+Average mean error: 0.03660559714771807
+Average cosine similarity: 0.9998461350798606
+Top1 accuracy: 1.0
+Average Top10 overlap: 9.85
+Worst record: {'seq_id': 1, 'length': 515, 'max_error': 0.5, 'mean_error': 0.0640922337770462, 'cosine_similarity': 0.9995249509811401, 'top1_match': True, 'top10_overlap': 9}
+seq=  1, len= 500, max=0.179688, mean=0.028610, cos=0.99989182, top1=True, top10=10/10
+seq=  1, len= 501, max=0.250000, mean=0.033385, cos=0.99987912, top1=True, top10=10/10
+seq=  1, len= 502, max=0.171875, mean=0.023597, cos=0.99991339, top1=True, top10=10/10
+seq=  1, len= 503, max=0.187500, mean=0.024085, cos=0.99992943, top1=True, top10=10/10
+seq=  1, len= 504, max=0.195312, mean=0.032461, cos=0.99987316, top1=True, top10=10/10
+seq=  1, len= 505, max=0.187500, mean=0.025586, cos=0.99989915, top1=True, top10=10/10
+seq=  1, len= 506, max=0.179688, mean=0.024782, cos=0.99993098, top1=True, top10=10/10
+seq=  1, len= 507, max=0.156250, mean=0.024398, cos=0.99992359, top1=True, top10=10/10
+seq=  1, len= 508, max=0.187500, mean=0.030063, cos=0.99988681, top1=True, top10=10/10
+seq=  1, len= 509, max=0.171875, mean=0.028600, cos=0.99988830, top1=True, top10=10/10
+seq=  1, len= 510, max=0.156250, mean=0.025114, cos=0.99988747, top1=True, top10=10/10
+seq=  1, len= 511, max=0.250000, mean=0.042045, cos=0.99973792, top1=True, top10=10/10
+seq=  1, len= 512, max=0.302734, mean=0.050387, cos=0.99982470, top1=True, top10=9/10
+seq=  1, len= 513, max=0.312500, mean=0.050645, cos=0.99969852, top1=True, top10=9/10
+seq=  1, len= 514, max=0.335938, mean=0.065700, cos=0.99974704, top1=True, top10=10/10
+seq=  1, len= 515, max=0.273438, mean=0.051431, cos=0.99968016, top1=True, top10=10/10
+seq=  1, len= 516, max=0.358398, mean=0.045038, cos=0.99984455, top1=True, top10=10/10
+seq=  1, len= 517, max=0.218750, mean=0.036903, cos=0.99989140, top1=True, top10=10/10
+seq=  1, len= 518, max=0.218750, mean=0.035185, cos=0.99991369, top1=True, top10=10/10
+seq=  1, len= 519, max=0.281250, mean=0.039522, cos=0.99988991, top1=True, top10=10/10
+seq=  1, len= 520, max=0.250000, mean=0.033225, cos=0.99987847, top1=True, top10=9/10
+seq=  1, len= 521, max=0.265625, mean=0.043510, cos=0.99976766, top1=True, top10=10/10
+seq=  1, len= 522, max=0.174805, mean=0.029004, cos=0.99988514, top1=True, top10=10/10
+seq=  1, len= 523, max=0.218750, mean=0.045266, cos=0.99981415, top1=True, top10=10/10
+seq=  1, len= 524, max=0.265625, mean=0.039277, cos=0.99986780, top1=True, top10=10/10
+seq=  1, len= 525, max=0.218750, mean=0.035213, cos=0.99983752, top1=True, top10=10/10
+seq=  1, len= 526, max=0.281250, mean=0.041544, cos=0.99977446, top1=True, top10=10/10
+seq=  1, len= 527, max=0.203125, mean=0.031134, cos=0.99989593, top1=True, top10=10/10
+seq=  1, len= 528, max=0.214478, mean=0.033784, cos=0.99985236, top1=True, top10=10/10
+seq=  1, len= 529, max=0.218750, mean=0.035710, cos=0.99985051, top1=True, top10=10/10
+seq=  1, len= 530, max=0.250000, mean=0.039725, cos=0.99981624, top1=True, top10=10/10
+seq=  1, len= 531, max=0.226562, mean=0.033068, cos=0.99986726, top1=True, top10=10/10
+seq=  1, len= 532, max=0.257812, mean=0.039709, cos=0.99980563, top1=True, top10=10/10
+seq=  1, len= 533, max=0.226562, mean=0.042457, cos=0.99981081, top1=True, top10=9/10
+seq=  1, len= 534, max=0.218750, mean=0.028369, cos=0.99990797, top1=True, top10=10/10
+seq=  1, len= 535, max=0.281250, mean=0.032896, cos=0.99989992, top1=True, top10=9/10
+seq=  1, len= 536, max=0.250000, mean=0.034951, cos=0.99985683, top1=True, top10=9/10
+seq=  1, len= 537, max=0.307129, mean=0.057647, cos=0.99961174, top1=True, top10=10/10
+seq=  1, len= 538, max=0.218750, mean=0.038169, cos=0.99986362, top1=True, top10=9/10
+seq=  1, len= 539, max=0.156250, mean=0.026821, cos=0.99993676, top1=True, top10=10/10
+seq=  2, len= 500, max=0.156250, mean=0.025939, cos=0.99988908, top1=True, top10=10/10
+seq=  2, len= 501, max=0.164062, mean=0.025941, cos=0.99989241, top1=True, top10=10/10
+seq=  2, len= 502, max=0.192383, mean=0.028277, cos=0.99988425, top1=True, top10=9/10
+seq=  2, len= 503, max=0.156250, mean=0.023200, cos=0.99990207, top1=True, top10=10/10
+seq=  2, len= 504, max=0.179688, mean=0.028606, cos=0.99984813, top1=True, top10=10/10
+seq=  2, len= 505, max=0.187500, mean=0.029377, cos=0.99992359, top1=True, top10=10/10
+seq=  2, len= 506, max=0.156250, mean=0.028293, cos=0.99986988, top1=True, top10=9/10
+seq=  2, len= 507, max=0.164062, mean=0.026038, cos=0.99988925, top1=True, top10=10/10
+seq=  2, len= 508, max=0.203125, mean=0.028186, cos=0.99990630, top1=True, top10=10/10
+seq=  2, len= 509, max=0.187500, mean=0.029125, cos=0.99988461, top1=True, top10=10/10
+seq=  2, len= 510, max=0.208984, mean=0.036119, cos=0.99986899, top1=True, top10=10/10
+seq=  2, len= 511, max=0.265625, mean=0.049013, cos=0.99982625, top1=True, top10=9/10
+seq=  2, len= 512, max=0.218750, mean=0.036566, cos=0.99983531, top1=True, top10=9/10
+seq=  2, len= 513, max=0.234375, mean=0.041366, cos=0.99984896, top1=True, top10=10/10
+seq=  2, len= 514, max=0.250000, mean=0.040777, cos=0.99985117, top1=True, top10=10/10
+seq=  2, len= 515, max=0.203125, mean=0.036392, cos=0.99990046, top1=True, top10=10/10
+seq=  2, len= 516, max=0.253906, mean=0.042083, cos=0.99987561, top1=True, top10=10/10
+seq=  2, len= 517, max=0.218750, mean=0.034289, cos=0.99985451, top1=True, top10=10/10
+seq=  2, len= 518, max=0.215820, mean=0.033902, cos=0.99986202, top1=True, top10=10/10
+seq=  2, len= 519, max=0.203125, mean=0.030788, cos=0.99988288, top1=True, top10=10/10
+seq=  2, len= 520, max=0.218750, mean=0.032001, cos=0.99988514, top1=True, top10=9/10
+seq=  2, len= 521, max=0.218750, mean=0.034893, cos=0.99988568, top1=True, top10=10/10
+seq=  2, len= 522, max=0.203125, mean=0.044211, cos=0.99977303, top1=True, top10=10/10
+seq=  2, len= 523, max=0.259766, mean=0.037913, cos=0.99985015, top1=True, top10=10/10
+seq=  2, len= 524, max=0.203125, mean=0.035909, cos=0.99989706, top1=True, top10=10/10
+seq=  2, len= 525, max=0.250000, mean=0.036379, cos=0.99992585, top1=True, top10=10/10
+seq=  2, len= 526, max=0.187500, mean=0.033127, cos=0.99991590, top1=True, top10=10/10
+seq=  2, len= 527, max=0.250000, mean=0.041232, cos=0.99986368, top1=True, top10=10/10
+seq=  2, len= 528, max=0.187500, mean=0.030945, cos=0.99993098, top1=True, top10=10/10
+seq=  2, len= 529, max=0.312500, mean=0.049586, cos=0.99980879, top1=True, top10=10/10
+seq=  2, len= 530, max=0.226562, mean=0.037971, cos=0.99992537, top1=True, top10=9/10
+seq=  2, len= 531, max=0.250000, mean=0.038511, cos=0.99991810, top1=True, top10=10/10
+seq=  2, len= 532, max=0.226562, mean=0.037035, cos=0.99991202, top1=True, top10=10/10
+seq=  2, len= 533, max=0.234375, mean=0.046088, cos=0.99976462, top1=True, top10=10/10
+seq=  2, len= 534, max=0.269531, mean=0.040084, cos=0.99980271, top1=True, top10=10/10
+seq=  2, len= 535, max=0.281250, mean=0.037855, cos=0.99989688, top1=True, top10=10/10
+seq=  2, len= 536, max=0.250000, mean=0.034318, cos=0.99991930, top1=True, top10=10/10
+seq=  2, len= 537, max=0.234375, mean=0.036765, cos=0.99991363, top1=True, top10=10/10
+seq=  2, len= 538, max=0.234375, mean=0.040251, cos=0.99989414, top1=True, top10=10/10
+seq=  2, len= 539, max=0.234375, mean=0.042994, cos=0.99990219, top1=True, top10=10/10
+
+===== mixed =====
+Total records: 80
+Max error: 0.3583984375
+Average mean error: 0.036016997718252244
+Average cosine similarity: 0.9998626604676246
+Top1 accuracy: 1.0
+Average Top10 overlap: 9.8375
+Worst record: {'seq_id': 1, 'length': 514, 'max_error': 0.3359375, 'mean_error': 0.06570020318031311, 'cosine_similarity': 0.9997470378875732, 'top1_match': True, 'top10_overlap': 10}
+seq=  1, len= 800, max=0.171875, mean=0.025889, cos=0.99988103, top1=True, top10=9/10
+seq=  1, len= 801, max=0.218750, mean=0.033091, cos=0.99978393, top1=True, top10=10/10
+seq=  1, len= 802, max=0.218750, mean=0.028683, cos=0.99990189, top1=True, top10=9/10
+seq=  1, len= 803, max=0.156250, mean=0.027084, cos=0.99988323, top1=True, top10=10/10
+seq=  1, len= 804, max=0.173828, mean=0.025238, cos=0.99989426, top1=True, top10=10/10
+seq=  1, len= 805, max=0.140625, mean=0.023729, cos=0.99991471, top1=True, top10=10/10
+seq=  1, len= 806, max=0.193359, mean=0.027497, cos=0.99992192, top1=True, top10=9/10
+seq=  1, len= 807, max=0.195312, mean=0.027364, cos=0.99989879, top1=True, top10=10/10
+seq=  1, len= 808, max=0.171875, mean=0.027993, cos=0.99987787, top1=True, top10=10/10
+seq=  1, len= 809, max=0.156250, mean=0.024145, cos=0.99990392, top1=True, top10=9/10
+seq=  1, len= 810, max=0.187500, mean=0.032689, cos=0.99987185, top1=True, top10=10/10
+seq=  1, len= 811, max=0.203125, mean=0.026923, cos=0.99988776, top1=True, top10=10/10
+seq=  1, len= 812, max=0.162109, mean=0.027434, cos=0.99988890, top1=True, top10=9/10
+seq=  1, len= 813, max=0.195312, mean=0.027514, cos=0.99988878, top1=True, top10=10/10
+seq=  1, len= 814, max=0.187500, mean=0.030492, cos=0.99988544, top1=True, top10=10/10
+seq=  1, len= 815, max=0.468750, mean=0.033308, cos=0.99987745, top1=True, top10=9/10
+seq=  1, len= 816, max=0.187500, mean=0.029774, cos=0.99990731, top1=True, top10=10/10
+seq=  1, len= 817, max=0.195312, mean=0.030213, cos=0.99990880, top1=True, top10=10/10
+seq=  1, len= 818, max=0.187500, mean=0.024937, cos=0.99990714, top1=True, top10=10/10
+seq=  1, len= 819, max=0.195312, mean=0.026267, cos=0.99989206, top1=True, top10=9/10
+seq=  1, len= 820, max=0.171875, mean=0.026099, cos=0.99990320, top1=True, top10=9/10
+seq=  1, len= 821, max=0.156250, mean=0.024210, cos=0.99991006, top1=True, top10=10/10
+seq=  1, len= 822, max=0.183594, mean=0.027448, cos=0.99990523, top1=True, top10=10/10
+seq=  1, len= 823, max=0.171875, mean=0.030390, cos=0.99988389, top1=True, top10=10/10
+seq=  1, len= 824, max=0.156250, mean=0.025941, cos=0.99992335, top1=True, top10=10/10
+seq=  1, len= 825, max=0.190918, mean=0.029089, cos=0.99988157, top1=True, top10=9/10
+seq=  1, len= 826, max=0.171875, mean=0.029309, cos=0.99989218, top1=True, top10=9/10
+seq=  1, len= 827, max=0.171997, mean=0.029075, cos=0.99989659, top1=True, top10=10/10
+seq=  1, len= 828, max=0.218750, mean=0.031829, cos=0.99987042, top1=True, top10=10/10
+seq=  1, len= 829, max=0.234375, mean=0.028741, cos=0.99989343, top1=True, top10=10/10
+seq=  1, len= 830, max=0.171875, mean=0.029341, cos=0.99989134, top1=True, top10=10/10
+seq=  1, len= 831, max=0.195312, mean=0.032924, cos=0.99986702, top1=True, top10=10/10
+seq=  1, len= 832, max=0.187500, mean=0.026163, cos=0.99989682, top1=True, top10=10/10
+seq=  1, len= 833, max=0.156250, mean=0.027413, cos=0.99990344, top1=True, top10=10/10
+seq=  1, len= 834, max=0.187500, mean=0.029757, cos=0.99989671, top1=True, top10=10/10
+seq=  1, len= 835, max=0.187500, mean=0.027674, cos=0.99990380, top1=True, top10=9/10
+seq=  1, len= 836, max=0.187500, mean=0.031036, cos=0.99990809, top1=True, top10=10/10
+seq=  1, len= 837, max=0.191772, mean=0.031739, cos=0.99987400, top1=True, top10=10/10
+seq=  1, len= 838, max=0.153320, mean=0.025356, cos=0.99990141, top1=True, top10=9/10
+seq=  1, len= 839, max=0.187500, mean=0.027313, cos=0.99989152, top1=True, top10=9/10
+seq=  2, len= 850, max=0.187500, mean=0.029392, cos=0.99989772, top1=True, top10=10/10
+seq=  2, len= 851, max=0.167969, mean=0.026342, cos=0.99990845, top1=True, top10=10/10
+seq=  2, len= 852, max=0.187500, mean=0.029328, cos=0.99985337, top1=True, top10=10/10
+seq=  2, len= 853, max=0.179688, mean=0.029115, cos=0.99982542, top1=True, top10=10/10
+seq=  2, len= 854, max=0.187500, mean=0.038336, cos=0.99986690, top1=True, top10=10/10
+seq=  2, len= 855, max=0.171875, mean=0.029235, cos=0.99986959, top1=True, top10=10/10
+seq=  2, len= 856, max=0.195312, mean=0.030628, cos=0.99983484, top1=True, top10=10/10
+seq=  2, len= 857, max=0.140625, mean=0.021347, cos=0.99992257, top1=True, top10=10/10
+seq=  2, len= 858, max=0.187500, mean=0.026226, cos=0.99989200, top1=True, top10=9/10
+seq=  2, len= 859, max=0.156250, mean=0.026264, cos=0.99989867, top1=True, top10=10/10
+seq=  2, len= 860, max=0.171875, mean=0.028412, cos=0.99988252, top1=True, top10=10/10
+seq=  2, len= 861, max=0.218750, mean=0.026039, cos=0.99989599, top1=True, top10=10/10
+seq=  2, len= 862, max=0.162109, mean=0.023508, cos=0.99992216, top1=True, top10=10/10
+seq=  2, len= 863, max=0.164062, mean=0.026241, cos=0.99993867, top1=True, top10=10/10
+seq=  2, len= 864, max=0.203125, mean=0.029547, cos=0.99989098, top1=True, top10=10/10
+seq=  2, len= 865, max=0.312500, mean=0.028931, cos=0.99990267, top1=True, top10=10/10
+seq=  2, len= 866, max=0.136719, mean=0.022883, cos=0.99991959, top1=True, top10=10/10
+seq=  2, len= 867, max=0.187500, mean=0.025138, cos=0.99992108, top1=True, top10=10/10
+seq=  2, len= 868, max=0.125000, mean=0.022825, cos=0.99993318, top1=True, top10=10/10
+seq=  2, len= 869, max=0.265625, mean=0.032977, cos=0.99987859, top1=True, top10=10/10
+seq=  2, len= 870, max=0.191406, mean=0.032345, cos=0.99987376, top1=True, top10=10/10
+seq=  2, len= 871, max=0.203125, mean=0.028306, cos=0.99990171, top1=True, top10=10/10
+seq=  2, len= 872, max=0.187500, mean=0.029109, cos=0.99991965, top1=True, top10=10/10
+seq=  2, len= 873, max=0.218750, mean=0.032816, cos=0.99986607, top1=True, top10=10/10
+seq=  2, len= 874, max=0.171875, mean=0.026160, cos=0.99990648, top1=True, top10=9/10
+seq=  2, len= 875, max=0.191406, mean=0.029554, cos=0.99990803, top1=False, top10=10/10
+seq=  2, len= 876, max=0.187500, mean=0.030680, cos=0.99988085, top1=True, top10=10/10
+seq=  2, len= 877, max=0.187500, mean=0.027583, cos=0.99992555, top1=True, top10=10/10
+seq=  2, len= 878, max=0.203125, mean=0.029360, cos=0.99989706, top1=True, top10=10/10
+seq=  2, len= 879, max=0.187500, mean=0.024505, cos=0.99991298, top1=True, top10=10/10
+seq=  2, len= 880, max=0.195312, mean=0.030098, cos=0.99988413, top1=True, top10=10/10
+seq=  2, len= 881, max=0.187500, mean=0.027300, cos=0.99989158, top1=True, top10=10/10
+seq=  2, len= 882, max=0.156250, mean=0.030177, cos=0.99989188, top1=True, top10=10/10
+seq=  2, len= 883, max=0.156250, mean=0.026379, cos=0.99990851, top1=True, top10=10/10
+seq=  2, len= 884, max=0.207031, mean=0.029838, cos=0.99990952, top1=True, top10=10/10
+seq=  2, len= 885, max=0.218750, mean=0.032009, cos=0.99989188, top1=True, top10=10/10
+seq=  2, len= 886, max=0.375000, mean=0.034114, cos=0.99987626, top1=True, top10=10/10
+seq=  2, len= 887, max=0.250000, mean=0.033673, cos=0.99991226, top1=True, top10=9/10
+seq=  2, len= 888, max=0.250000, mean=0.033808, cos=0.99982637, top1=True, top10=9/10
+seq=  2, len= 889, max=0.187500, mean=0.026680, cos=0.99990308, top1=True, top10=10/10
+seq=  3, len= 900, max=0.187500, mean=0.026135, cos=0.99990422, top1=True, top10=10/10
+seq=  3, len= 901, max=0.187500, mean=0.027868, cos=0.99991834, top1=True, top10=10/10
+seq=  3, len= 902, max=0.166199, mean=0.028990, cos=0.99990350, top1=True, top10=10/10
+seq=  3, len= 903, max=0.195312, mean=0.030660, cos=0.99990332, top1=True, top10=9/10
+seq=  3, len= 904, max=0.218750, mean=0.032113, cos=0.99988139, top1=True, top10=10/10
+seq=  3, len= 905, max=0.140625, mean=0.022965, cos=0.99990004, top1=True, top10=10/10
+seq=  3, len= 906, max=0.187500, mean=0.029193, cos=0.99983335, top1=True, top10=10/10
+seq=  3, len= 907, max=0.187500, mean=0.030172, cos=0.99989700, top1=True, top10=9/10
+seq=  3, len= 908, max=0.171875, mean=0.024701, cos=0.99989569, top1=True, top10=9/10
+seq=  3, len= 909, max=0.210938, mean=0.033987, cos=0.99990809, top1=True, top10=9/10
+seq=  3, len= 910, max=0.187500, mean=0.027589, cos=0.99988490, top1=True, top10=10/10
+seq=  3, len= 911, max=0.160156, mean=0.028746, cos=0.99986631, top1=True, top10=9/10
+seq=  3, len= 912, max=0.207031, mean=0.030124, cos=0.99987137, top1=True, top10=9/10
+seq=  3, len= 913, max=0.218750, mean=0.028131, cos=0.99988478, top1=True, top10=10/10
+seq=  3, len= 914, max=0.156250, mean=0.025795, cos=0.99989486, top1=True, top10=9/10
+seq=  3, len= 915, max=0.171875, mean=0.026912, cos=0.99989116, top1=True, top10=10/10
+seq=  3, len= 916, max=0.187500, mean=0.034055, cos=0.99988157, top1=True, top10=10/10
+seq=  3, len= 917, max=0.187500, mean=0.029827, cos=0.99988496, top1=True, top10=9/10
+seq=  3, len= 918, max=0.187500, mean=0.034672, cos=0.99986804, top1=True, top10=9/10
+seq=  3, len= 919, max=0.187500, mean=0.027462, cos=0.99990082, top1=True, top10=10/10
+seq=  3, len= 920, max=0.218750, mean=0.032147, cos=0.99988544, top1=True, top10=10/10
+seq=  3, len= 921, max=0.250000, mean=0.042805, cos=0.99978763, top1=True, top10=10/10
+seq=  3, len= 922, max=0.218750, mean=0.032092, cos=0.99987817, top1=True, top10=10/10
+seq=  3, len= 923, max=0.203125, mean=0.036379, cos=0.99987161, top1=True, top10=10/10
+seq=  3, len= 924, max=0.214844, mean=0.032442, cos=0.99986845, top1=True, top10=10/10
+seq=  3, len= 925, max=0.218750, mean=0.031737, cos=0.99988288, top1=True, top10=9/10
+seq=  3, len= 926, max=0.191406, mean=0.032019, cos=0.99989396, top1=True, top10=10/10
+seq=  3, len= 927, max=0.156250, mean=0.026515, cos=0.99991965, top1=True, top10=9/10
+seq=  3, len= 928, max=0.187500, mean=0.025563, cos=0.99993187, top1=True, top10=10/10
+seq=  3, len= 929, max=0.187500, mean=0.029171, cos=0.99991399, top1=True, top10=10/10
+seq=  3, len= 930, max=0.218750, mean=0.028182, cos=0.99993300, top1=True, top10=10/10
+seq=  3, len= 931, max=0.250000, mean=0.035657, cos=0.99989271, top1=True, top10=10/10
+seq=  3, len= 932, max=0.195312, mean=0.034964, cos=0.99984390, top1=True, top10=10/10
+seq=  3, len= 933, max=0.156738, mean=0.025778, cos=0.99990642, top1=True, top10=10/10
+seq=  3, len= 934, max=0.218750, mean=0.032563, cos=0.99986660, top1=True, top10=10/10
+seq=  3, len= 935, max=0.187500, mean=0.028014, cos=0.99988854, top1=True, top10=10/10
+seq=  3, len= 936, max=0.204636, mean=0.030158, cos=0.99988621, top1=True, top10=10/10
+seq=  3, len= 937, max=0.187500, mean=0.029123, cos=0.99989188, top1=True, top10=10/10
+seq=  3, len= 938, max=0.201172, mean=0.030962, cos=0.99988365, top1=True, top10=10/10
+seq=  3, len= 939, max=0.250000, mean=0.031362, cos=0.99988520, top1=True, top10=10/10
+seq=  4, len= 500, max=0.156250, mean=0.025958, cos=0.99988937, top1=True, top10=10/10
+seq=  4, len= 501, max=0.203125, mean=0.027744, cos=0.99987733, top1=True, top10=10/10
+seq=  4, len= 502, max=0.156250, mean=0.025315, cos=0.99990970, top1=True, top10=10/10
+seq=  4, len= 503, max=0.156250, mean=0.025451, cos=0.99990636, top1=True, top10=9/10
+seq=  4, len= 504, max=0.179688, mean=0.040736, cos=0.99983323, top1=True, top10=10/10
+seq=  4, len= 505, max=0.156250, mean=0.022896, cos=0.99991113, top1=True, top10=10/10
+seq=  4, len= 506, max=0.187500, mean=0.026389, cos=0.99991119, top1=True, top10=10/10
+seq=  4, len= 507, max=0.132812, mean=0.022052, cos=0.99991679, top1=False, top10=10/10
+seq=  4, len= 508, max=0.187500, mean=0.024937, cos=0.99990290, top1=True, top10=10/10
+seq=  4, len= 509, max=0.156250, mean=0.028739, cos=0.99987859, top1=True, top10=10/10
+seq=  4, len= 510, max=0.148438, mean=0.023323, cos=0.99990344, top1=True, top10=9/10
+seq=  4, len= 511, max=0.177734, mean=0.028831, cos=0.99985027, top1=True, top10=10/10
+seq=  4, len= 512, max=0.312500, mean=0.052004, cos=0.99978596, top1=True, top10=9/10
+seq=  4, len= 513, max=0.375000, mean=0.066062, cos=0.99946523, top1=True, top10=9/10
+seq=  4, len= 514, max=0.203125, mean=0.034300, cos=0.99980772, top1=True, top10=10/10
+seq=  4, len= 515, max=0.191406, mean=0.032610, cos=0.99984080, top1=True, top10=10/10
+seq=  4, len= 516, max=0.191406, mean=0.033652, cos=0.99987137, top1=True, top10=10/10
+seq=  4, len= 517, max=0.327637, mean=0.048094, cos=0.99972212, top1=True, top10=10/10
+seq=  4, len= 518, max=0.187500, mean=0.031277, cos=0.99984801, top1=True, top10=10/10
+seq=  4, len= 519, max=0.265625, mean=0.040962, cos=0.99981600, top1=True, top10=10/10
+seq=  4, len= 520, max=0.260010, mean=0.049797, cos=0.99983352, top1=True, top10=9/10
+seq=  4, len= 521, max=0.273438, mean=0.042718, cos=0.99978125, top1=True, top10=10/10
+seq=  4, len= 522, max=0.218750, mean=0.040198, cos=0.99986005, top1=True, top10=10/10
+seq=  4, len= 523, max=0.195312, mean=0.031563, cos=0.99986023, top1=True, top10=9/10
+seq=  4, len= 524, max=0.218750, mean=0.030207, cos=0.99985951, top1=True, top10=10/10
+seq=  4, len= 525, max=0.218750, mean=0.035189, cos=0.99991786, top1=True, top10=10/10
+seq=  4, len= 526, max=0.234375, mean=0.035660, cos=0.99989241, top1=True, top10=9/10
+seq=  4, len= 527, max=0.203125, mean=0.034935, cos=0.99986476, top1=True, top10=10/10
+seq=  4, len= 528, max=0.191406, mean=0.036141, cos=0.99983871, top1=True, top10=10/10
+seq=  4, len= 529, max=0.226562, mean=0.035564, cos=0.99983972, top1=True, top10=10/10
+seq=  4, len= 530, max=0.218750, mean=0.037595, cos=0.99990630, top1=True, top10=9/10
+seq=  4, len= 531, max=0.250000, mean=0.039256, cos=0.99986094, top1=True, top10=9/10
+seq=  4, len= 532, max=0.265625, mean=0.039977, cos=0.99984652, top1=True, top10=10/10
+seq=  4, len= 533, max=0.281250, mean=0.048441, cos=0.99984854, top1=True, top10=9/10
+seq=  4, len= 534, max=0.195312, mean=0.034170, cos=0.99984038, top1=True, top10=10/10
+seq=  4, len= 535, max=0.238281, mean=0.042062, cos=0.99978262, top1=True, top10=10/10
+seq=  4, len= 536, max=0.343750, mean=0.052673, cos=0.99973249, top1=True, top10=10/10
+seq=  4, len= 537, max=0.335938, mean=0.048216, cos=0.99986458, top1=True, top10=10/10
+seq=  4, len= 538, max=0.328125, mean=0.063498, cos=0.99977803, top1=True, top10=10/10
+seq=  4, len= 539, max=0.250000, mean=0.036637, cos=0.99987113, top1=True, top10=10/10
+
+===== prefix_cache =====
+Total records: 160
+Max error: 0.46875
+Average mean error: 0.031011733540799467
+Average cosine similarity: 0.9998789139091968
+Top1 accuracy: 0.9875
+Average Top10 overlap: 9.7625
+Worst record: {'seq_id': 4, 'length': 513, 'max_error': 0.375, 'mean_error': 0.06606219708919525, 'cosine_similarity': 0.9994652271270752, 'top1_match': True, 'top10_overlap': 9}
+seq=  1, len= 500, max=0.179688, mean=0.028610, cos=0.99989182, top1=True, top10=10/10
+seq=  1, len= 501, max=0.250000, mean=0.033385, cos=0.99987912, top1=True, top10=10/10
+seq=  1, len= 502, max=0.172363, mean=0.026225, cos=0.99992061, top1=True, top10=10/10
+seq=  1, len= 503, max=0.171875, mean=0.028070, cos=0.99990773, top1=True, top10=10/10
+seq=  1, len= 504, max=0.187500, mean=0.028467, cos=0.99989903, top1=True, top10=10/10
+seq=  1, len= 505, max=0.187500, mean=0.030887, cos=0.99987948, top1=True, top10=10/10
+seq=  1, len= 506, max=0.171875, mean=0.026741, cos=0.99987721, top1=True, top10=10/10
+seq=  1, len= 507, max=0.203125, mean=0.031961, cos=0.99983394, top1=True, top10=10/10
+seq=  1, len= 508, max=0.328125, mean=0.051217, cos=0.99982285, top1=True, top10=10/10
+seq=  1, len= 509, max=0.375000, mean=0.061598, cos=0.99956465, top1=True, top10=9/10
+seq=  1, len= 510, max=0.250000, mean=0.040762, cos=0.99982721, top1=True, top10=9/10
+seq=  1, len= 511, max=0.250000, mean=0.040970, cos=0.99977654, top1=True, top10=10/10
+seq=  1, len= 512, max=0.260254, mean=0.038676, cos=0.99986386, top1=True, top10=10/10
+seq=  1, len= 513, max=0.265625, mean=0.040392, cos=0.99987680, top1=True, top10=10/10
+seq=  1, len= 514, max=0.265625, mean=0.038381, cos=0.99989861, top1=True, top10=10/10
+seq=  1, len= 515, max=0.250000, mean=0.036410, cos=0.99989456, top1=True, top10=10/10
+seq=  1, len= 516, max=0.500000, mean=0.036211, cos=0.99985963, top1=True, top10=10/10
+seq=  1, len= 517, max=0.219238, mean=0.035477, cos=0.99982923, top1=True, top10=9/10
+seq=  1, len= 518, max=0.234375, mean=0.039328, cos=0.99981242, top1=True, top10=10/10
+seq=  1, len= 519, max=0.250000, mean=0.036788, cos=0.99985623, top1=True, top10=10/10
+seq=  1, len= 520, max=0.234375, mean=0.035108, cos=0.99988866, top1=True, top10=10/10
+seq=  1, len= 521, max=0.234375, mean=0.033547, cos=0.99984872, top1=True, top10=10/10
+seq=  1, len= 522, max=0.250000, mean=0.044158, cos=0.99975085, top1=True, top10=10/10
+seq=  1, len= 523, max=0.244141, mean=0.036149, cos=0.99987006, top1=True, top10=10/10
+seq=  1, len= 524, max=0.250000, mean=0.036354, cos=0.99983060, top1=True, top10=10/10
+seq=  1, len= 525, max=0.250000, mean=0.038196, cos=0.99982977, top1=True, top10=10/10
+seq=  1, len= 526, max=0.265625, mean=0.040312, cos=0.99981344, top1=True, top10=9/10
+seq=  1, len= 527, max=0.265625, mean=0.036154, cos=0.99984437, top1=True, top10=10/10
+seq=  1, len= 528, max=0.218750, mean=0.036795, cos=0.99983382, top1=True, top10=9/10
+seq=  1, len= 529, max=0.187500, mean=0.027548, cos=0.99990129, top1=True, top10=9/10
+seq=  1, len= 530, max=0.195312, mean=0.033166, cos=0.99989015, top1=True, top10=10/10
+seq=  1, len= 531, max=0.218750, mean=0.039034, cos=0.99988216, top1=True, top10=8/10
+seq=  1, len= 532, max=0.187500, mean=0.029232, cos=0.99989331, top1=True, top10=10/10
+seq=  1, len= 533, max=0.300781, mean=0.044616, cos=0.99973649, top1=True, top10=9/10
+seq=  1, len= 534, max=0.187500, mean=0.030879, cos=0.99989337, top1=True, top10=10/10
+seq=  1, len= 535, max=0.187500, mean=0.027188, cos=0.99993587, top1=True, top10=10/10
+seq=  1, len= 536, max=0.203125, mean=0.029740, cos=0.99991125, top1=True, top10=10/10
+seq=  1, len= 537, max=0.250000, mean=0.037436, cos=0.99983525, top1=True, top10=10/10
+seq=  1, len= 538, max=0.218750, mean=0.033516, cos=0.99984330, top1=True, top10=10/10
+seq=  1, len= 539, max=0.205078, mean=0.034370, cos=0.99985528, top1=True, top10=9/10
+seq=  2, len= 500, max=0.156250, mean=0.025939, cos=0.99988908, top1=True, top10=10/10
+seq=  2, len= 501, max=0.164062, mean=0.025941, cos=0.99989241, top1=True, top10=10/10
+seq=  2, len= 502, max=0.187500, mean=0.028062, cos=0.99989611, top1=True, top10=10/10
+seq=  2, len= 503, max=0.187500, mean=0.029440, cos=0.99989170, top1=True, top10=9/10
+seq=  2, len= 504, max=0.160156, mean=0.026706, cos=0.99989796, top1=True, top10=10/10
+seq=  2, len= 505, max=0.156250, mean=0.023138, cos=0.99990922, top1=True, top10=10/10
+seq=  2, len= 506, max=0.140625, mean=0.023659, cos=0.99992108, top1=True, top10=10/10
+seq=  2, len= 507, max=0.140625, mean=0.022423, cos=0.99991393, top1=False, top10=10/10
+seq=  2, len= 508, max=0.138672, mean=0.022983, cos=0.99991357, top1=True, top10=10/10
+seq=  2, len= 509, max=0.187500, mean=0.028140, cos=0.99987900, top1=True, top10=10/10
+seq=  2, len= 510, max=0.156250, mean=0.025876, cos=0.99988937, top1=True, top10=9/10
+seq=  2, len= 511, max=0.187500, mean=0.026931, cos=0.99986750, top1=True, top10=10/10
+seq=  2, len= 512, max=0.340332, mean=0.048207, cos=0.99980050, top1=True, top10=10/10
+seq=  2, len= 513, max=0.328125, mean=0.055812, cos=0.99959725, top1=True, top10=10/10
+seq=  2, len= 514, max=0.203125, mean=0.029901, cos=0.99984837, top1=True, top10=10/10
+seq=  2, len= 515, max=0.187500, mean=0.032086, cos=0.99984443, top1=True, top10=10/10
+seq=  2, len= 516, max=0.250000, mean=0.041305, cos=0.99982345, top1=True, top10=10/10
+seq=  2, len= 517, max=0.281250, mean=0.040053, cos=0.99979860, top1=True, top10=10/10
+seq=  2, len= 518, max=0.234375, mean=0.031039, cos=0.99984443, top1=True, top10=10/10
+seq=  2, len= 519, max=0.218750, mean=0.039350, cos=0.99983126, top1=True, top10=10/10
+seq=  2, len= 520, max=0.250000, mean=0.037977, cos=0.99987316, top1=True, top10=9/10
+seq=  2, len= 521, max=0.265625, mean=0.047735, cos=0.99974042, top1=True, top10=10/10
+seq=  2, len= 522, max=0.218750, mean=0.032777, cos=0.99989003, top1=True, top10=10/10
+seq=  2, len= 523, max=0.218750, mean=0.034468, cos=0.99983609, top1=True, top10=9/10
+seq=  2, len= 524, max=0.196289, mean=0.033379, cos=0.99983716, top1=True, top10=10/10
+seq=  2, len= 525, max=0.234375, mean=0.036583, cos=0.99990773, top1=True, top10=10/10
+seq=  2, len= 526, max=0.250000, mean=0.038221, cos=0.99988753, top1=True, top10=9/10
+seq=  2, len= 527, max=0.234375, mean=0.040077, cos=0.99984086, top1=True, top10=10/10
+seq=  2, len= 528, max=0.232422, mean=0.041163, cos=0.99979520, top1=True, top10=10/10
+seq=  2, len= 529, max=0.265625, mean=0.039441, cos=0.99981368, top1=True, top10=10/10
+seq=  2, len= 530, max=0.218750, mean=0.041285, cos=0.99989617, top1=True, top10=9/10
+seq=  2, len= 531, max=0.250000, mean=0.039890, cos=0.99985725, top1=True, top10=9/10
+seq=  2, len= 532, max=0.257812, mean=0.040179, cos=0.99984545, top1=True, top10=10/10
+seq=  2, len= 533, max=0.234375, mean=0.038768, cos=0.99988747, top1=True, top10=9/10
+seq=  2, len= 534, max=0.199219, mean=0.034434, cos=0.99983960, top1=True, top10=10/10
+seq=  2, len= 535, max=0.250000, mean=0.040078, cos=0.99979949, top1=True, top10=10/10
+seq=  2, len= 536, max=0.312500, mean=0.035978, cos=0.99983799, top1=True, top10=10/10
+seq=  2, len= 537, max=0.312500, mean=0.049031, cos=0.99985588, top1=True, top10=10/10
+seq=  2, len= 538, max=0.312500, mean=0.051348, cos=0.99982870, top1=True, top10=10/10
+seq=  2, len= 539, max=0.250000, mean=0.041565, cos=0.99984968, top1=True, top10=10/10
+
+===== preemption =====
+Total records: 80
+Max error: 0.5
+Average mean error: 0.03569279962684959
+Average cosine similarity: 0.9998516038060188
+Top1 accuracy: 0.9875
+Average Top10 overlap: 9.775
+Worst record: {'seq_id': 1, 'length': 509, 'max_error': 0.375, 'mean_error': 0.06159762293100357, 'cosine_similarity': 0.9995646476745605, 'top1_match': True, 'top10_overlap': 9}
+
+进程已结束，退出代码为 0

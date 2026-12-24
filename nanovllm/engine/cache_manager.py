@@ -3,9 +3,27 @@ from collections import deque
 import xxhash
 import numpy as np
 
-from nanovllm.engine.block_manager import Block
 from nanovllm.engine.sequence import Sequence, SeqStateCkptStatus
 from nanovllm.engine.slot_manager import SlotManager
+
+
+class Block:
+
+    def __init__(self, block_id):
+        self.block_id = block_id
+        self.ref_count = 0
+        self.hash = -1
+        self.token_ids = []
+
+    def update(self, hash: int, token_ids: list[int]):
+        self.hash = hash
+        self.token_ids = token_ids
+
+    def reset(self):
+        self.ref_count = 1
+        self.hash = -1
+        self.token_ids = []
+
 
 
 class CacheManager:
@@ -173,8 +191,8 @@ class CacheManager:
         # 最后更新 seq 属性
         seq.num_cached_tokens = num_real_hit_blocks * seq.block_size
         seq.num_kv_only_tokens = (num_cached_blocks - num_real_hit_blocks) * seq.block_size
-        print(f"seq {seq.seq_id} delta_net_cache_slot_id {seq.delta_net_cache_slot_id}")
-        print(f"used slot ids: {self.slot_manager.used_slot_ids}")
+        # print(f"seq {seq.seq_id} delta_net_cache_slot_id {seq.delta_net_cache_slot_id}")
+        # print(f"used slot ids: {self.slot_manager.used_slot_ids}")
 
 
 
@@ -198,7 +216,6 @@ class CacheManager:
                 self.hash_table[h][-1] if h in self.hash_table and self.hash_table[h][-1]>= 0 else seq.state_ckpts[i]
             ) if self.slot_manager else -10086
             self.hash_table[h] = (block.block_id, slot_id)
-            print(f"hash table {self.hash_table}")
 
     @classmethod
     def compute_hash(cls, token_ids: list[int], prefix: int = -1):
