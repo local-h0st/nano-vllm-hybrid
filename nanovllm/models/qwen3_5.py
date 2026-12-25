@@ -439,16 +439,7 @@ class Qwen35GatedDeltaNet(nn.Module):
             self,
             hidden_states: torch.Tensor,
     ) -> torch.Tensor:
-        import dbg
-        if dbg._VERSION == 0:
-            return self.forward_0(hidden_states)
-        elif dbg._VERSION == 1:
-            if dbg._USE_MIXED_SCHEDULE:
-                return self.forward_mixed(hidden_states)
-            else:
-                return self.forward_1(hidden_states)
-        else:
-            raise f"dbg._VERSION is {dbg._VERSION}"
+        return self.forward_mixed(hidden_states)
 
 
 

@@ -1,5 +1,6 @@
 import atexit
 from dataclasses import fields
+from queue import Queue, Empty
 from time import perf_counter
 from tqdm.auto import tqdm
 from transformers import AutoTokenizer
@@ -46,14 +47,6 @@ class LLMEngine:
         seq = Sequence(prompt, sampling_params)
         self.scheduler.add(seq)
 
-    def step(self):
-        seqs, is_prefill = self.scheduler.schedule()
-        num_tokens = sum(seq.num_scheduled_tokens for seq in seqs) if is_prefill else -len(seqs)
-        token_ids = self.model_runner.call("run", seqs, is_prefill)
-        self.scheduler.postprocess(seqs, token_ids, is_prefill)
-        outputs = [(seq.seq_id, seq.completion_token_ids) for seq in seqs if seq.is_finished]
-        return outputs, num_tokens
-
     def step_mixed(self):
         seqs = self.scheduler.schedule_mixed()
         num_prefill_tokens = sum(seq.num_scheduled_tokens for seq in seqs if seq.is_prefill)
@@ -61,8 +54,8 @@ class LLMEngine:
         token_ids = self.model_runner.call("run_mixed", seqs)
         self.scheduler.postprocess_mixed(seqs, token_ids)
         outputs = [(seq.seq_id, seq.completion_token_ids) for seq in seqs if seq.is_finished]
+        # outputs = [(seq.seq_id, seq.completion_token_ids) for seq in seqs]    # for stream output
         return outputs, num_prefill_tokens, num_decode_tokens
-
 
     def is_finished(self):
         return self.scheduler.is_finished()
@@ -86,13 +79,7 @@ class LLMEngine:
             # print(f"step: {step}")
             t = perf_counter()
 
-            import dbg
-            if dbg._USE_MIXED_SCHEDULE:
-                output, num_prefill_tokens, num_decode_tokens = self.step_mixed()
-            else:
-                output, num_tokens = self.step()
-                num_prefill_tokens = max(num_tokens, 0)
-                num_decode_tokens = max(-num_tokens, 0)
+            output, num_prefill_tokens, num_decode_tokens = self.step_mixed()
 
             elapsed = perf_counter() - t
             prefill_throughput = num_prefill_tokens / elapsed
@@ -118,3 +105,27 @@ class LLMEngine:
         outputs = [outputs[seq_id] for seq_id in sorted(outputs.keys())]
         outputs = [{"text": self.tokenizer.decode(token_ids), "token_ids": token_ids} for token_ids in outputs]
         return outputs
+
+
+    def serve(self, pool: Queue[tuple[str, SamplingParams]]):
+        result = {}
+        while True:
+            try:
+                prompt,sp = pool.get_nowait()
+                self.add_request(prompt, sp)
+            except Empty:
+                pass
+
+            if self.is_finished():
+                result = {}
+                continue
+            else:
+                output, num_prefill_tokens, num_decode_tokens = self.step_mixed()
+                for seq_id, token_ids in output:
+                    result[seq_id] = token_ids
+                texts = [
+                    {
+                        f"{seq_id}": f"{self.tokenizer.decode(token_ids)}"
+                    } for seq_id, token_ids in result.items()
+                ]
+                print(texts)

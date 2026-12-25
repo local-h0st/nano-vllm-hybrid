@@ -1,9 +1,6 @@
 import inspect
 
 from loguru import logger
-_VERSION = 1
-_USE_MIXED_SCHEDULE = True
-_USE_PREFIX_CACHE = False
 
 def d(msg="", **kwargs):
     frame = inspect.currentframe()

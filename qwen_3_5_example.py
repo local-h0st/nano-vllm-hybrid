@@ -23,10 +23,10 @@ from transformers import AutoTokenizer
 # GDN 中间状态的缓存，能不能有一个前提假设，就是前缀命中的概率与 prompt 的长度成正比？或者另一个假设，不同位置的命中概率不一样
 # 越后面的 token 位置命中概率越低，越前面的 token 命中概率越高，因此中间状态应该是越靠前越密集
 # TODO 把内存用起来，模型太大时牺牲时间也要确保能正常运行
+# TODO Astra 看完我的代码之后又找出了两个很隐蔽的 bug，记得看一下
 
 def check_cache_manager(llm):
     cm = llm.scheduler.cache_manager
-    sm = cm.slot_manager
 
     # 1. 检查 KV Block
     assert not cm.used_block_ids
@@ -36,12 +36,11 @@ def check_cache_manager(llm):
     assert len(set(cm.free_block_ids)) == len(cm.free_block_ids)
 
     # 2. 检查 GDN Slot
-    if sm is not None:
-        assert not sm.used_slot_ids
-        assert all(ref == 0 for ref in sm.slot_ref_count)
+    assert not cm.used_slot_ids
+    assert all(ref == 0 for ref in cm.slot_ref_count)
 
-        assert len(sm.free_slot_ids) == len(sm.slot_ref_count)
-        assert len(set(sm.free_slot_ids)) == len(sm.free_slot_ids)
+    assert len(cm.free_slot_ids) == len(cm.slot_ref_count)
+    assert len(set(cm.free_slot_ids)) == len(cm.free_slot_ids)
 
     # 3. 检查调度队列
     assert not llm.scheduler.running
@@ -112,115 +111,108 @@ def prefill_forward_test():
         print(idx.item(), repr(token), value.item())
 
 
-def main():
+def main(model="Qwen/Qwen3.5-2B"):
     # noinspection PyNoneFunctionAssignment
     tokenizer = AutoTokenizer.from_pretrained(
-        pretrained_model_name_or_path="Qwen/Qwen3.5-0.8B",
+        pretrained_model_name_or_path=model,
         local_files_only=True,
     )
     model_path = snapshot_download(
-        repo_id="Qwen/Qwen3.5-0.8B",
+        repo_id=model,
         allow_patterns=["*.safetensors", "*.json"],
         local_files_only=True,
     )
+
+    prompts = [
+        "用一句话介绍你自己",
+        "Introduce the difference between deepseek and qwen, in less then 100 words.",
+        """
+        07，有严重情感障碍、重度双相情感障碍（伴精神病性特征/快速循环/混合发作）、重度抑郁发作、重度焦虑障碍、广泛性焦虑障碍、惊恐障碍、社交焦虑障碍、强迫症、创伤后应激障碍、复杂性创伤后应激障碍、适应障碍、边缘型人格障碍、偏执型/分裂型/回避型/依赖型人格障碍、精神分裂症谱系障碍、分裂情感性障碍、短暂精神病性障碍、妄想障碍、解离性身份障碍、人格解体/现实解体障碍、躯体症状障碍、疑病障碍、转换障碍、神经性厌食/贪食/暴食障碍、物质使用障碍、酒精/镇静催眠药使用障碍、ADHD、抽动障碍、睡眠-觉醒节律障碍、慢性失眠、情绪调节障碍、冲动控制障碍、非自杀性自伤史、自杀意念史。社会中毒方面：社会中毒晚期、职场PTSD、原生家庭创伤后遗症、亲密关系PTSD、精神内耗、情绪耗竭、burnout、恐惧型人格、回避型依恋、焦虑型依恋、有点幽默，喜欢看一些历史心理玄学什么的吧，想找一个互相成长的[惊喜]
+        """,
+        "东市买骏马，西市买特勒，高市买早苗，特价买朗普，降价买介石，袁价买世凯，忘了买精卫",
+        """
+        请帮我分析一下在本地部署大语言模型时，使用 4-bit 量化（如 AWQ 或 GPTQ）和 FP16/BF16 原生精度的主要权衡。
+        具体请从显存占用与推理吞吐量的变化、数学推理、代码生成和长文本指令遵循上的潜在精度损失，以及在消费级显卡上，
+        什么情况下应该优先选量化，什么情况下建议保留 BF16。请清晰作答，不要分点，结尾给出一条简短的选型建议。
+        """,
+        "列出 30 以内全部 prime.",
+        "角松敏生的香港街灯这首歌是属于 citypop 吗？",
+        "为什么大家都愿意用Gemini 4 Neon？",
+        """
+        休息了几天整理资产和计划，看评论区和后台私信收了一堆带问题的留言，所以我把这两年的一些随想汇总了一下，本篇内容较长，但没有财富密码，
+        也没鸡汤，比较无聊。我这个号发真话少之又少，类似的内容仅此一篇，不会再发。如果你是关心我的粉丝或者想了解我的人，可以继续阅读，
+        否则请略过。当国内自媒体渲染我因为前几天暴跌做空获利几百万翻身，而我的实际情况是现货回撤，套利盈利的时候，我再一次明白，
+        真相并不是人们所关注的，你在网上看到的多半是别人想让你看到的，在金字塔结构的行业里，不，在任何行业里，在金字塔底的你，我的朋友，
+        看到的永远是最简明易懂，最符合大众印象的谎言。木秀于林，风必摧之。
+        """,
+        "Isn't this O-bon tray just too pretty? The glass sparkles in the light, so I could look at it forever (pr)",
+        """
+        夜の森をそのまま閉じ込めたような絵本仕立てのワンピース。キツネやウサギ、フクロウたちが夜の森をそっと歩き回る。
+        そんな一瞬を切り取ったようなデザインが全身を彩ります。毛並みや瞳の輝きまで丁寧に描かれた動物たちは今にも動き出しそう。
+        袖を通すたびに小さな森の物語が始まります。
+        """,
+        "美联储利率上限都 4.25% 了。如果按最新点阵图，明年再加两次的话，上限可能 4.75%。那马斯克的预言可能真要应验了，明年大概率一些行业要钱荒。。",
+        "#################### 占位用，你回复一句话就行了",
+        "用一句话介绍你自己",
+        "Introduce the difference between deepseek and qwen, in less then 100 words.",
+        """
+        07，有严重情感障碍、重度双相情感障碍（伴精神病性特征/快速循环/混合发作）、重度抑郁发作、重度焦虑障碍、广泛性焦虑障碍、惊恐障碍、社交焦虑障碍、强迫症、创伤后应激障碍、复杂性创伤后应激障碍、适应障碍、边缘型人格障碍、偏执型/分裂型/回避型/依赖型人格障碍、精神分裂症谱系障碍、分裂情感性障碍、短暂精神病性障碍、妄想障碍、解离性身份障碍、人格解体/现实解体障碍、躯体症状障碍、疑病障碍、转换障碍、神经性厌食/贪食/暴食障碍、物质使用障碍、酒精/镇静催眠药使用障碍、ADHD、抽动障碍、睡眠-觉醒节律障碍、慢性失眠、情绪调节障碍、冲动控制障碍、非自杀性自伤史、自杀意念史。社会中毒方面：社会中毒晚期、职场PTSD、原生家庭创伤后遗症、亲密关系PTSD、精神内耗、情绪耗竭、burnout、恐惧型人格、回避型依恋、焦虑型依恋、有点幽默，喜欢看一些历史心理玄学什么的吧，想找一个互相成长的[惊喜]
+        """,
+        "东市买骏马，西市买特勒，高市买早苗，特价买朗普，降价买介石，袁价买世凯，忘了买精卫",
+        """
+        请帮我分析一下在本地部署大语言模型时，使用 4-bit 量化（如 AWQ 或 GPTQ）和 FP16/BF16 原生精度的主要权衡。
+        具体请从显存占用与推理吞吐量的变化、数学推理、代码生成和长文本指令遵循上的潜在精度损失，以及在消费级显卡上，
+        什么情况下应该优先选量化，什么情况下建议保留 BF16。请清晰作答，不要分点，结尾给出一条简短的选型建议。
+        """,
+        "列出 30 以内全部 prime.",
+        "角松敏生的香港街灯这首歌是属于 citypop 吗？",
+        "为什么大家都愿意用Gemini 4 Neon？",
+        """
+        休息了几天整理资产和计划，看评论区和后台私信收了一堆带问题的留言，所以我把这两年的一些随想汇总了一下，本篇内容较长，但没有财富密码，
+        也没鸡汤，比较无聊。我这个号发真话少之又少，类似的内容仅此一篇，不会再发。如果你是关心我的粉丝或者想了解我的人，可以继续阅读，
+        否则请略过。当国内自媒体渲染我因为前几天暴跌做空获利几百万翻身，而我的实际情况是现货回撤，套利盈利的时候，我再一次明白，
+        真相并不是人们所关注的，你在网上看到的多半是别人想让你看到的，在金字塔结构的行业里，不，在任何行业里，在金字塔底的你，我的朋友，
+        看到的永远是最简明易懂，最符合大众印象的谎言。木秀于林，风必摧之。
+        """,
+        "Isn't this O-bon tray just too pretty? The glass sparkles in the light, so I could look at it forever (pr)",
+        """
+        夜の森をそのまま閉じ込めたような絵本仕立てのワンピース。キツネやウサギ、フクロウたちが夜の森をそっと歩き回る。
+        そんな一瞬を切り取ったようなデザインが全身を彩ります。毛並みや瞳の輝きまで丁寧に描かれた動物たちは今にも動き出しそう。
+        袖を通すたびに小さな森の物語が始まります。
+        """,
+        "美联储利率上限都 4.25% 了。如果按最新点阵图，明年再加两次的话，上限可能 4.75%。那马斯克的预言可能真要应验了，明年大概率一些行业要钱荒。。",
+    ][:]
+
+    prompts = [
+        tokenizer.apply_chat_template(
+            [{"role": "user", "content": prompt}],
+            tokenize=False,
+            add_generation_prompt=True,
+        )
+        for prompt in prompts
+    ]
 
     llm = LLM(
         model_path,
         enforce_eager = True,
         max_num_batched_tokens = 128,
-        max_num_seqs = 16,
-        num_delta_net_cache_slots = 64  # TODO 现在是手动指定，后面交给 warmup 去自己决定改如何划分 state pool 和 kv cache 显存分配
+        max_num_seqs = 8,
+        num_delta_net_cache_slots = 16  # TODO 现在是手动指定，后面交给 warmup 去自己决定改如何划分 state pool 和 kv cache 显存分配
         # max_model_len = 32,
     )
 
     sampling_params = SamplingParams(
         temperature=0.001,
-        max_tokens=100,
+        max_tokens=3,
         ignore_eos=False,
     )
 
-    # prompts = [
-    #     "用一句话介绍你自己",
-    #     "Introduce the difference between deepseek and qwen, in less then 100 words.",
-    #     """
-    #     07，有严重情感障碍、重度双相情感障碍（伴精神病性特征/快速循环/混合发作）、重度抑郁发作、重度焦虑障碍、广泛性焦虑障碍、惊恐障碍、社交焦虑障碍、强迫症、创伤后应激障碍、复杂性创伤后应激障碍、适应障碍、边缘型人格障碍、偏执型/分裂型/回避型/依赖型人格障碍、精神分裂症谱系障碍、分裂情感性障碍、短暂精神病性障碍、妄想障碍、解离性身份障碍、人格解体/现实解体障碍、躯体症状障碍、疑病障碍、转换障碍、神经性厌食/贪食/暴食障碍、物质使用障碍、酒精/镇静催眠药使用障碍、ADHD、抽动障碍、睡眠-觉醒节律障碍、慢性失眠、情绪调节障碍、冲动控制障碍、非自杀性自伤史、自杀意念史。社会中毒方面：社会中毒晚期、职场PTSD、原生家庭创伤后遗症、亲密关系PTSD、精神内耗、情绪耗竭、burnout、恐惧型人格、回避型依恋、焦虑型依恋、有点幽默，喜欢看一些历史心理玄学什么的吧，想找一个互相成长的[惊喜]
-    #     """,
-    #     "东市买骏马，西市买特勒，高市买早苗，特价买朗普，降价买介石，袁价买世凯，忘了买精卫",
-    #     """
-    #     请帮我分析一下在本地部署大语言模型时，使用 4-bit 量化（如 AWQ 或 GPTQ）和 FP16/BF16 原生精度的主要权衡。
-    #     具体请从显存占用与推理吞吐量的变化、数学推理、代码生成和长文本指令遵循上的潜在精度损失，以及在消费级显卡上，
-    #     什么情况下应该优先选量化，什么情况下建议保留 BF16。请清晰作答，不要分点，结尾给出一条简短的选型建议。
-    #     """,
-    #     "列出 30 以内全部 prime.",
-    #     "角松敏生的香港街灯这首歌是属于 citypop 吗？",
-    #     "为什么大家都愿意用Gemini 4 Neon？",
-    #     """
-    #     休息了几天整理资产和计划，看评论区和后台私信收了一堆带问题的留言，所以我把这两年的一些随想汇总了一下，本篇内容较长，但没有财富密码，
-    #     也没鸡汤，比较无聊。我这个号发真话少之又少，类似的内容仅此一篇，不会再发。如果你是关心我的粉丝或者想了解我的人，可以继续阅读，
-    #     否则请略过。当国内自媒体渲染我因为前几天暴跌做空获利几百万翻身，而我的实际情况是现货回撤，套利盈利的时候，我再一次明白，
-    #     真相并不是人们所关注的，你在网上看到的多半是别人想让你看到的，在金字塔结构的行业里，不，在任何行业里，在金字塔底的你，我的朋友，
-    #     看到的永远是最简明易懂，最符合大众印象的谎言。木秀于林，风必摧之。
-    #     """,
-    #     "Isn't this O-bon tray just too pretty? The glass sparkles in the light, so I could look at it forever (pr)",
-    #     """
-    #     夜の森をそのまま閉じ込めたような絵本仕立てのワンピース。キツネやウサギ、フクロウたちが夜の森をそっと歩き回る。
-    #     そんな一瞬を切り取ったようなデザインが全身を彩ります。毛並みや瞳の輝きまで丁寧に描かれた動物たちは今にも動き出しそう。
-    #     袖を通すたびに小さな森の物語が始まります。
-    #     """,
-    #     "美联储利率上限都 4.25% 了。如果按最新点阵图，明年再加两次的话，上限可能 4.75%。那马斯克的预言可能真要应验了，明年大概率一些行业要钱荒。。",
-    #     "#################### 占位用，你回复一句话就行了",
-    #     "用一句话介绍你自己",
-    #     "Introduce the difference between deepseek and qwen, in less then 100 words.",
-    #     """
-    #     07，有严重情感障碍、重度双相情感障碍（伴精神病性特征/快速循环/混合发作）、重度抑郁发作、重度焦虑障碍、广泛性焦虑障碍、惊恐障碍、社交焦虑障碍、强迫症、创伤后应激障碍、复杂性创伤后应激障碍、适应障碍、边缘型人格障碍、偏执型/分裂型/回避型/依赖型人格障碍、精神分裂症谱系障碍、分裂情感性障碍、短暂精神病性障碍、妄想障碍、解离性身份障碍、人格解体/现实解体障碍、躯体症状障碍、疑病障碍、转换障碍、神经性厌食/贪食/暴食障碍、物质使用障碍、酒精/镇静催眠药使用障碍、ADHD、抽动障碍、睡眠-觉醒节律障碍、慢性失眠、情绪调节障碍、冲动控制障碍、非自杀性自伤史、自杀意念史。社会中毒方面：社会中毒晚期、职场PTSD、原生家庭创伤后遗症、亲密关系PTSD、精神内耗、情绪耗竭、burnout、恐惧型人格、回避型依恋、焦虑型依恋、有点幽默，喜欢看一些历史心理玄学什么的吧，想找一个互相成长的[惊喜]
-    #     """,
-    #     "东市买骏马，西市买特勒，高市买早苗，特价买朗普，降价买介石，袁价买世凯，忘了买精卫",
-    #     """
-    #     请帮我分析一下在本地部署大语言模型时，使用 4-bit 量化（如 AWQ 或 GPTQ）和 FP16/BF16 原生精度的主要权衡。
-    #     具体请从显存占用与推理吞吐量的变化、数学推理、代码生成和长文本指令遵循上的潜在精度损失，以及在消费级显卡上，
-    #     什么情况下应该优先选量化，什么情况下建议保留 BF16。请清晰作答，不要分点，结尾给出一条简短的选型建议。
-    #     """,
-    #     "列出 30 以内全部 prime.",
-    #     "角松敏生的香港街灯这首歌是属于 citypop 吗？",
-    #     "为什么大家都愿意用Gemini 4 Neon？",
-    #     """
-    #     休息了几天整理资产和计划，看评论区和后台私信收了一堆带问题的留言，所以我把这两年的一些随想汇总了一下，本篇内容较长，但没有财富密码，
-    #     也没鸡汤，比较无聊。我这个号发真话少之又少，类似的内容仅此一篇，不会再发。如果你是关心我的粉丝或者想了解我的人，可以继续阅读，
-    #     否则请略过。当国内自媒体渲染我因为前几天暴跌做空获利几百万翻身，而我的实际情况是现货回撤，套利盈利的时候，我再一次明白，
-    #     真相并不是人们所关注的，你在网上看到的多半是别人想让你看到的，在金字塔结构的行业里，不，在任何行业里，在金字塔底的你，我的朋友，
-    #     看到的永远是最简明易懂，最符合大众印象的谎言。木秀于林，风必摧之。
-    #     """,
-    #     "Isn't this O-bon tray just too pretty? The glass sparkles in the light, so I could look at it forever (pr)",
-    #     """
-    #     夜の森をそのまま閉じ込めたような絵本仕立てのワンピース。キツネやウサギ、フクロウたちが夜の森をそっと歩き回る。
-    #     そんな一瞬を切り取ったようなデザインが全身を彩ります。毛並みや瞳の輝きまで丁寧に描かれた動物たちは今にも動き出しそう。
-    #     袖を通すたびに小さな森の物語が始まります。
-    #     """,
-    #     "美联储利率上限都 4.25% 了。如果按最新点阵图，明年再加两次的话，上限可能 4.75%。那马斯克的预言可能真要应验了，明年大概率一些行业要钱荒。。",
-    # ][:]
-
-
-    prompts = [
-        "1" * 800,
-        "2" * 200,
-        "1" * 850,
-    ]
-
-
-    # prompts = [
-    #     tokenizer.apply_chat_template(
-    #         [{"role": "user", "content": prompt}],
-    #         tokenize=False,
-    #         add_generation_prompt=True,
-    #     )
-    #     for prompt in prompts
-    # ]
 
     outputs = llm.generate(
         prompts=prompts,
         sampling_params=sampling_params,
     )
-
+    check_cache_manager(llm)
     for i in range(len(prompts)):
         print(f"###### prompt and text ######\n{prompts[i]}\n------------\n{outputs[i]['text']}\n###### end ######\n\n")
 
@@ -351,5 +343,40 @@ def save_raw_logits(test_round: int):
     print(len(llm.model_runner.raw_logits_for_debug))
     torch.save(llm.model_runner.raw_logits_for_debug, f)
 
+def test_ckpt_eviction():
+    model_path = snapshot_download(
+        repo_id="Qwen/Qwen3.5-0.8B",
+        allow_patterns=["*.safetensors", "*.json"],
+        local_files_only=True,
+    )
+
+    llm = LLM(
+        model_path,
+        enforce_eager=True,
+        max_num_batched_tokens=128,
+        max_num_seqs = 3,
+        num_delta_net_cache_slots = 3,
+        num_kvcache_blocks = 8,
+    )
+
+    sampling_params = SamplingParams(
+        temperature=0.001,
+        max_tokens=5,
+        ignore_eos=True,
+    )
+    # 首先建立一个 checkpoint
+    llm.generate(["1" * 300], sampling_params)
+    check_cache_manager(llm)
+
+    # 两个请求共享前缀，第三个请求迫使 checkpoint 被驱逐
+    llm.generate([
+        "1" * 256 + "2" * 64,
+        "1" * 256 + "3" * 64,
+        "4" * 100,
+    ], sampling_params)
+
+    check_cache_manager(llm)
+
+
 if __name__ == "__main__":
-    save_raw_logits(4)
+    main()

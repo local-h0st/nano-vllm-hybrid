@@ -1,8 +1,10 @@
 from collections import deque
-
+from itertools import chain
 from nanovllm.config import Config
 from nanovllm.engine.cache_manager import CacheManager
 from nanovllm.engine.sequence import Sequence, SequenceStatus, SeqStateCkptStatus
+from nanovllm.engine.state_ckpt_strategy import choose_evict_ckpt_slot, schedule_seqs_ckpts
+
 
 class Scheduler:
 
@@ -11,8 +13,6 @@ class Scheduler:
         self.max_num_batched_tokens = config.max_num_batched_tokens
         self.eos = config.eos
         self.block_size = config.kvcache_block_size
-        # self.block_manager = BlockManager(config.num_kvcache_blocks, config.kvcache_block_size)
-        # self.slot_manager = SlotManager(config.num_delta_net_cache_slots) if config.hf_config.model_type=="qwen3_5_text" else None
         self.has_gdn = True if config.hf_config.model_type=="qwen3_5_text" else False
         self.cache_manager = CacheManager(config.num_kvcache_blocks, config.kvcache_block_size, config.num_delta_net_cache_slots, self.has_gdn)
         self.waiting: deque[Sequence] = deque()
@@ -25,38 +25,26 @@ class Scheduler:
         self.waiting.append(seq)
 
 
-    def schedule_state_ckpts(self, seqs: list[Sequence]):   # TODO 多了 kv only 之后应该有问题
-        for seq in seqs:
-            cached_length = seq.num_cached_tokens
-            so_far_length = seq.num_scheduled_tokens + seq.num_cached_tokens
+    def do_schedule_state_ckpts(self, seqs: list[Sequence], plans: list[list[int]]):
+        for seq, plan in zip(seqs, plans):
+            for idx in plan:    # TODO 逻辑还可以统一
+                if seq.is_prefill:
+                    if seq.num_cached_tokens < (idx + 1) * seq.block_size <= seq.num_scheduled_tokens + seq.num_cached_tokens:
+                        if seq.state_ckpts[idx] >= 0:
+                            continue
+                        self.cache_manager.schedule_seq_state_ckpt(seq, idx)
+                else:
+                    self.cache_manager.schedule_seq_state_ckpt(seq, idx)
 
-            step = ((seq.num_prompt_tokens + seq.block_size - 1) // seq.block_size + 1) // 2
-            assert step > 0
-            if seq.is_prefill:
-                scheduled_positions = [step, step * 2]  # 是个数不是下标
-                # print(f"seq {seq.seq_id} prefill scheduled positions: {scheduled_positions}")
-                for n in scheduled_positions:
-                    if cached_length < n * seq.block_size <= so_far_length:
-                        self.cache_manager.schedule_seq_state_ckpt(seq, align_kv_block_id=n-1)
-            else:   # decode
-                num_cached_full_kv_blocks = cached_length // seq.block_size
-                num_so_far_full_kv_blocks = so_far_length // seq.block_size
-                if so_far_length % seq.block_size == 0:
-                    assert num_cached_full_kv_blocks == num_so_far_full_kv_blocks - 1
-                    last_scheduled, _ = seq.last_state_ckpt_idx()
-                    align_kv_block_id = None
-                    if last_scheduled is None:
-                        align_kv_block_id = -1
-                    else:
-                        if num_so_far_full_kv_blocks - last_scheduled > step:
-                            align_kv_block_id = -1
-                    if align_kv_block_id is not None:
-                        self.cache_manager.schedule_seq_state_ckpt(seq, align_kv_block_id=-1)
 
-                        positions = [idx + 1 for idx, pos in enumerate(seq.state_ckpts) if pos >= 0]
-                        # print(f"seq {seq.seq_id} decode scheduled positions: {positions}")
+    def do_evict_ckpt_slot(self, target_slot):
+        # 把所有持有这个 slot 的 seq 全部不持有就行了，清空的操作放在 _allocate 里面的
+        for seq in chain(self.running, self.waiting):
+            if target_slot in seq.state_ckpts:
+                self.cache_manager.deallocate_seq_state_ckpt(seq, seq.state_ckpts.index(target_slot))
+        assert target_slot in self.cache_manager.free_slot_ids and self.cache_manager.slot_ref_count[target_slot] == 0
 
-    def schedule_mixed(self) -> list[Sequence]:    # decode 优先，和 vllm 保持一致
+    def schedule_mixed(self) -> list[Sequence]:    # decode 优先，和 vllm 的逻辑保持一致
         scheduled_seqs = []
         num_batched_tokens = 0
 
@@ -87,9 +75,16 @@ class Scheduler:
                 break
             seq = self.waiting[0]
             if not seq.block_table: # new prefill 一次直接把全部长度所需要的 Block 直接分配好，而不是按需分配，简化管理, chunked prefill part 不用额外逻辑
-                ok, num_cached_blocks, num_real_hit_blocks = self.cache_manager.can_allocate_and_cache_hit(seq)
+                ok, num_cached_blocks, num_real_hit_blocks = self.cache_manager.block_can_allocate_and_cache_hit(seq)
                 if not ok:
                     break
+                ok  = self.cache_manager.can_allocate_slot_id()
+                if not ok:
+                    # evict 掉某个 sequence 的 ckpts，允许新 prefill 的正常推进。在这里还没有计划各个 seq 这一轮的 state ckpts，所以拿到的都是真实有效的 ckpts
+                    target_slot = choose_evict_ckpt_slot(self.running, self.waiting)
+                    assert target_slot >= 0
+                    self.do_evict_ckpt_slot(target_slot)
+                assert self.cache_manager.can_allocate_slot_id()
                 self.cache_manager.prefill_allocate(seq, num_cached_blocks, num_real_hit_blocks)
             num_tokens = seq.num_tokens - seq.num_cached_tokens
             seq.num_scheduled_tokens = min(num_tokens, remaining)
@@ -100,29 +95,14 @@ class Scheduler:
                 self.running.append(seq)
             scheduled_seqs.append(seq)
 
-        self.schedule_state_ckpts(scheduled_seqs) if self.has_gdn else None
-
-
-        # from dbg import d
-        # for seq in scheduled_seqs:
-        #     if seq.is_prefill:
-        #         d(
-        #             msg=f"sequence id: {seq.seq_id} prefill={seq.is_prefill}",
-        #             scheduled=seq.num_scheduled_tokens,
-        #             cached=seq.num_cached_tokens,
-        #             only_kv=seq.num_kv_only_tokens,
-        #             has_reset=seq.delta_net_cache_has_reset,
-        #             copied_from=seq.delta_net_cache_slot_id_copy_from
-        #         )
-        # d(msg=f"slot_ref_count: {self.cache_manager.slot_manager.slot_ref_count}")
-        # d(msg=f"used_slot_ids: {self.cache_manager.slot_manager.used_slot_ids}")
-
+        if self.has_gdn:
+            plans = schedule_seqs_ckpts(scheduled_seqs)
+            self.do_schedule_state_ckpts(scheduled_seqs, plans)
 
         return scheduled_seqs
 
+
     def preempt(self, seq: Sequence):
-        # from dbg import d
-        # d(preempt=seq.seq_id)
         seq.status = SequenceStatus.WAITING
         seq.is_prefill = True
         self.cache_manager.deallocate(seq)

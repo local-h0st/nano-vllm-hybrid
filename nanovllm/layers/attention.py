@@ -90,8 +90,4 @@ class Attention(nn.Module):
         return o
 
     def forward(self, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):
-        import dbg
-        if dbg._USE_MIXED_SCHEDULE:
-            return self.forward_mixed(q, k, v)
-        else:
-            return self.forward_original(q, k, v)
+        return self.forward_mixed(q, k, v)
