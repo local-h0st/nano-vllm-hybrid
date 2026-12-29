@@ -13,17 +13,6 @@ from nanovllm.utils.context import set_context, get_context, reset_context
 from transformers import AutoTokenizer
 
 
-# TODO 如果 kv cache 抢占了，delta net 的状态会受影响吗？好像不会？思考一下，GPT 说下轮调度看到空的 block_table，就要求 delta_net_cache_slot_id == -1
-# TODO 前缀缓存命中之后 GDN 状态会错误
-# TODO cuda graph 没适配
-# TODO 在线解码
-# TODO 读写 delta net cache 也换成 Triton 版本，更快，直接算子融合
-# TODO 压力测试等
-# TODO 混合精度量化
-# GDN 中间状态的缓存，能不能有一个前提假设，就是前缀命中的概率与 prompt 的长度成正比？或者另一个假设，不同位置的命中概率不一样
-# 越后面的 token 位置命中概率越低，越前面的 token 命中概率越高，因此中间状态应该是越靠前越密集
-# TODO 把内存用起来，模型太大时牺牲时间也要确保能正常运行
-# TODO Astra 看完我的代码之后又找出了两个很隐蔽的 bug，记得看一下
 
 def check_cache_manager(llm):
     cm = llm.scheduler.cache_manager
@@ -47,68 +36,6 @@ def check_cache_manager(llm):
     assert not llm.scheduler.waiting
 
     print("Cache manager check passed!")
-
-def load_weight():
-    model_path = snapshot_download(
-        repo_id="Qwen/Qwen3.5-2B",
-        allow_patterns=["*.safetensors", "*.json"],
-        local_files_only=True,
-    )
-    config = AutoConfig.from_pretrained("Qwen/Qwen3.5-2B")
-    text_config = config.text_config
-
-    torch.set_default_dtype(torch.bfloat16)
-    with torch.device("cuda:0"):
-        model = Qwen35ForCausalLM(text_config)
-        print(
-            "Allocated:",
-            torch.cuda.memory_allocated() / 1024 ** 3,
-            "GiB"
-        )
-        load_model_qwen3_5(model, model_path)
-        model.eval()
-        print("Weight loading completed!")
-        return model
-
-
-@torch.inference_mode() # close auto grad
-def prefill_forward_test():
-    # noinspection PyNoneFunctionAssignment
-    tokenizer = AutoTokenizer.from_pretrained(
-        pretrained_model_name_or_path="Qwen/Qwen3.5-2B",
-        local_files_only=True,
-    )
-    model = load_weight()
-    # noinspection PyCallingNonCallable
-    input_ids = tokenizer(
-        "我手搓的 qwen3.5实现和 Transformer 官方的实现 prefill logits 分布一致了，好爽！",
-        return_tensors="pt",
-    ).input_ids.to("cuda:0")
-    print(input_ids.shape)
-    seq_len = input_ids.shape[1]
-    cu_seq_lens = torch.tensor(
-        [0, seq_len],
-        dtype=torch.int32,
-        device=input_ids.device,
-    )
-
-    set_context(
-        is_prefill=True,
-        cu_seqlens_q=cu_seq_lens,
-        cu_seqlens_k=cu_seq_lens,
-        max_seqlen_q=seq_len,
-        max_seqlen_k=seq_len,
-    )
-    position_ids = torch.arange(seq_len, device=input_ids.device).unsqueeze(0)
-
-    hidden_states = model(input_ids=input_ids, position_ids=position_ids)
-    logits = model.compute_logits(hidden_states)
-    print(logits.shape)
-
-    values, indices = logits.topk(10, dim=-1)
-    for value, idx in zip(values[0], indices[0]):
-        token = tokenizer.decode([idx.item()])
-        print(idx.item(), repr(token), value.item())
 
 
 def main(model="Qwen/Qwen3.5-2B"):
@@ -195,15 +122,15 @@ def main(model="Qwen/Qwen3.5-2B"):
     llm = LLM(
         model_path,
         enforce_eager = True,
-        max_num_batched_tokens = 128,
-        max_num_seqs = 8,
+        max_num_batched_tokens = 256,
+        max_num_seqs = 16,
         num_delta_net_cache_slots = 16  # TODO 现在是手动指定，后面交给 warmup 去自己决定改如何划分 state pool 和 kv cache 显存分配
         # max_model_len = 32,
     )
 
     sampling_params = SamplingParams(
         temperature=0.001,
-        max_tokens=3,
+        max_tokens=100,
         ignore_eos=False,
     )
 
@@ -378,5 +305,54 @@ def test_ckpt_eviction():
     check_cache_manager(llm)
 
 
+
+def for_profiler(model="Qwen/Qwen3.5-0.8B"):
+    llm = LLM(
+        model=snapshot_download(
+            repo_id=model,
+            allow_patterns=["*.safetensors", "*.json"],
+            local_files_only=True,
+        ),
+        enforce_eager=True,
+        max_num_batched_tokens=128,
+        max_num_seqs=4,
+        num_delta_net_cache_slots=8,
+    )
+    sampling_params = SamplingParams(
+        temperature=0.001,
+        max_tokens=3,
+        ignore_eos=False,
+    )
+
+    # 4 条一起 prefill 和 decode
+    prompts_1 = [
+        "1" * 32,
+        "2" * 32,
+        "3" * 32,
+        "4" * 32,
+    ]
+
+    llm.generate(prompts=prompts_1, sampling_params=sampling_params)
+
+
 if __name__ == "__main__":
-    main()
+
+    # TODO
+    #  PyTorch 优化
+    #  cuda graph 没适配
+    #  支持多卡并行
+    #  Chunked GDN，不再依赖逐 token 递推计算
+    #  在线解码
+    #  GDN 和读写 delta net cache 都换成 Triton 版本，更快，直接算子融合
+    #  多模态支持
+    #  混合精度量化
+    #  前缀 ckpt 保存策略优化
+    #  把内存用起来，模型太大时牺牲时间也要确保能正常运行
+    #  让 Astra 看我的代码找找隐蔽的 bug
+
+
+    import dbg
+    if dbg.ENABLE_PROFILER:
+        for_profiler()
+    else:
+        main()

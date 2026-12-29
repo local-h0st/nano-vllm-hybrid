@@ -30,6 +30,7 @@ class ModelRunner:
         torch.cuda.set_device(rank)
         default_dtype = torch.get_default_dtype()
         torch.set_default_dtype(hf_config.dtype)
+
         torch.set_default_device("cuda")
         if self.config.hf_config.model_type == "qwen3":
             self.model = Qwen3ForCausalLM(hf_config)
@@ -46,6 +47,7 @@ class ModelRunner:
         if not self.enforce_eager:
             self.capture_cudagraph()
         torch.set_default_device("cpu")
+
         torch.set_default_dtype(default_dtype)
 
         if self.world_size > 1:
@@ -273,15 +275,15 @@ class ModelRunner:
         block_tables = self.prepare_block_tables(seqs)
         input_ids = torch.tensor(input_ids, dtype=torch.int64, pin_memory=True).cuda(non_blocking=True)
         positions = torch.tensor(positions, dtype=torch.int64, pin_memory=True).cuda(non_blocking=True)
-        cu_seqlens_q = torch.tensor(cu_seqlens_q, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
-        cu_seqlens_k = torch.tensor(cu_seqlens_k, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
+        cu_seqlens_q = torch.tensor(cu_seqlens_q, dtype=torch.int32, pin_memory=True)
+        cu_seqlens_k = torch.tensor(cu_seqlens_k, dtype=torch.int32, pin_memory=True)
         slot_mapping = torch.tensor(slot_mapping, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
-        state_checkpoint_slot_mapping = torch.tensor(state_checkpoint_slot_mapping, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
+        state_checkpoint_slot_mapping = torch.tensor(state_checkpoint_slot_mapping, dtype=torch.int32, pin_memory=True)
         delta_net_cache_slot_ids = None if set(delta_net_cache_slot_ids) == {-1} else torch.tensor(
             delta_net_cache_slot_ids,
             dtype=torch.int32,
             pin_memory=True
-        ).cuda(non_blocking=True)
+        )
         set_context(
             cu_seqlens_q=cu_seqlens_q, cu_seqlens_k=cu_seqlens_k,
             max_seqlen_q=max_seqlen_q,

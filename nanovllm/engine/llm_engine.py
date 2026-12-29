@@ -117,15 +117,16 @@ class LLMEngine:
                 pass
 
             if self.is_finished():
+                texts = [
+                    {
+                        f"{seq_id}": f"{self.tokenizer.decode(token_ids)}"
+                    } for seq_id, token_ids in result.items()
+                ]
+                print(texts) if len(texts) > 0 else None
                 result = {}
                 continue
             else:
                 output, num_prefill_tokens, num_decode_tokens = self.step_mixed()
                 for seq_id, token_ids in output:
                     result[seq_id] = token_ids
-                texts = [
-                    {
-                        f"{seq_id}": f"{self.tokenizer.decode(token_ids)}"
-                    } for seq_id, token_ids in result.items()
-                ]
-                print(texts)
+

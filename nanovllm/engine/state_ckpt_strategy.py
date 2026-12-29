@@ -20,6 +20,8 @@ def choose_evict_ckpt_slot(running_seqs: deque[Sequence], waiting_seqs: deque[Se
     return next(iter(can_evict))
 
 def schedule_seqs_ckpts(seqs: list[Sequence]) -> list[list[int]]:
+    # GDN 中间状态的缓存，能不能有一个前提假设，就是前缀命中的概率与 prompt 的长度成正比？或者另一个假设，不同位置的命中概率不一样
+    # 越后面的 token 位置命中概率越低，越前面的 token 命中概率越高，因此中间状态应该是越靠前越密集
     plans = []
     for seq in seqs:
         plan = []

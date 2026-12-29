@@ -2,6 +2,7 @@ import loguru
 import torch
 from torch import nn
 import torch.nn.functional as F
+from torch.nn.utils.rnn import pad_sequence
 from transformers.activations import ACT2FN
 from collections.abc import Callable
 
@@ -11,6 +12,10 @@ from nanovllm.layers.attention import Attention
 from transformers import AutoConfig, Qwen3_5TextConfig, ROPE_INIT_FUNCTIONS, dynamic_rope_update, AutoTokenizer
 from nanovllm.utils.context import get_context
 
+from torch import profiler
+from torch.profiler import ProfilerActivity
+from torch.profiler import record_function
+import dbg
 
 # gated delta net
 
@@ -85,7 +90,7 @@ class Qwen35GatedDeltaNet(nn.Module):
         self.recurrent_state_cache = None
 
 
-    def forward_0(
+    def forward_the_first_version(
             self,
             hidden_states: torch.Tensor,
     ) -> torch.Tensor:
@@ -214,111 +219,8 @@ class Qwen35GatedDeltaNet(nn.Module):
         output = self.out_proj(core_attn_out.to(hidden_states.dtype))
         return output
 
-    def forward_1(
-            self,
-            hidden_states: torch.Tensor,
-    ) -> torch.Tensor:
-        assert self.conv1d_cache is not None
-        assert self.recurrent_state_cache is not None
-        context = get_context()
-        delta_net_cache_slot_ids = context.delta_net_cache_slot_ids
-        t_len, _ = hidden_states.shape
-        batch_size = len(context.cu_seqlens_q) - 1 if context.is_prefill else hidden_states.shape[0]
 
-
-        qkv = self.in_proj_qkv(hidden_states)
-
-        temp_qkv = []
-        for batch_idx in range(batch_size):
-            seq_qkv = qkv[context.cu_seqlens_q[batch_idx]: context.cu_seqlens_q[batch_idx + 1]] \
-                if context.is_prefill else qkv[batch_idx: batch_idx + 1]  # shape [seq_len, qkv_h]
-            seq_qkv = torch.cat(
-                [
-                    self.conv1d_cache[delta_net_cache_slot_ids[batch_idx]],
-                    seq_qkv,
-                ],
-                dim=0,
-            )
-            self.conv1d_cache[delta_net_cache_slot_ids[batch_idx]] = seq_qkv[-3:]
-            seq_qkv = F.conv1d(
-                seq_qkv.transpose(-1, -2),
-                self.conv1d.weight,
-                padding=0,
-                groups=self.conv1d.groups,
-            )  # [h, seq_len] TODO 感觉多维护一个变量指定从哪里开始读，然后 mod 3 循环是不是可以更优化一点性能？Ring Buffer 用 Triton 写吧
-            temp_qkv.append(seq_qkv)
-
-        qkv = torch.cat(temp_qkv, dim=-1)  # [h, t]
-        qkv = F.silu(qkv).transpose(-1, -2)  # [t, h]
-        q, k, v = qkv.float().split([self.qk_size, self.qk_size, self.v_size], dim=-1)
-        q = q.unflatten(-1, (self.num_qk_heads, self.head_dim))
-        k = k.unflatten(-1, (self.num_qk_heads, self.head_dim))
-        v = v.unflatten(-1, (self.num_v_heads, self.head_dim))
-        q = l2norm(q, dim=-1, eps=1e-6) / (self.head_dim ** 0.5)  # qwen 的实现是这样的
-        k = l2norm(k, dim=-1, eps=1e-6)
-
-        a = self.in_proj_a(hidden_states)  # [t, num_v_heads]
-        b = self.in_proj_b(hidden_states).sigmoid()
-
-        rate = self.A_log.float().exp()  # 每个 V 头学到的衰减速率 [num_v_heads]
-        step = F.softplus(a.float() + self.dt_bias)  # 当前 token 的衰减步长 [b, s, num_v_heads]
-        g = -rate * step  # shape [t, num_v_heads]
-        g = g.exp()
-
-
-        core_attn_out = torch.zeros(
-            t_len,
-            self.num_v_heads,
-            self.head_dim,
-            device=hidden_states.device,
-            dtype=torch.float32,
-        )
-
-        # q, k, v shape [t, num_v_heads, 1, head_dim] 复制 N 份直接对应了 v 头，一次性直接补完 unsqueeze 为了下面方便计算 @ 时候更方便
-        how_many_v_heads_are_assigned_to_one_qk_head = self.num_v_heads // self.num_qk_heads
-        q = q.repeat_interleave(how_many_v_heads_are_assigned_to_one_qk_head, dim=1).unsqueeze(-2)
-        k = k.repeat_interleave(how_many_v_heads_are_assigned_to_one_qk_head, dim=1).unsqueeze(-2)
-        v = v.unsqueeze(-2)
-
-        for batch_idx in range(batch_size):
-            delta_net_cache_slot_id = delta_net_cache_slot_ids[batch_idx]
-
-            if context.is_prefill:
-                seq_start = context.cu_seqlens_q[batch_idx]
-                seq_end = context.cu_seqlens_q[batch_idx + 1]
-            else:
-                seq_start = batch_idx
-                seq_end = batch_idx + 1
-
-            q_heads = q[seq_start: seq_end] # shape [seq_len, num_v_heads, 1, qk_head_dim]
-            k_heads = k[seq_start: seq_end]
-            v_heads = v[seq_start:seq_end]  # shape [seq_len, num_v_heads, 1, v_head_dim]
-            last_recurrent_state = self.recurrent_state_cache[delta_net_cache_slot_id]  # shape [num_v_heads, k_head_dim, v_head_dim]
-
-            for token_idx in range(seq_end - seq_start):
-                # [num_v_heads, 1, x_head_dim]
-                q_vec = q_heads[token_idx]
-                k_vec = k_heads[token_idx]
-                v_vec = v_heads[token_idx]
-                # decay beta shape [num_v_heads]
-                decay = g[seq_start + token_idx]
-                beta = b[seq_start + token_idx]
-
-                last_recurrent_state = last_recurrent_state * decay.reshape(-1, 1, 1) # 自动广播
-                kv_mem = k_vec @ last_recurrent_state   # [num_v_heads, 1, k_head_dim] @ [num_v_heads, k_head_dim, v_head_dim]
-                delta = (v_vec - kv_mem) * beta.reshape(-1, 1, 1)  # shape [num_v_heads, 1, v_head_dim]
-                last_recurrent_state += k_vec.transpose(-1, -2) @ delta
-                core_attn_out[seq_start + token_idx] = (q_vec @ last_recurrent_state).squeeze(1)
-            self.recurrent_state_cache[delta_net_cache_slot_id] = last_recurrent_state
-
-        z = self.in_proj_z(hidden_states).reshape(-1, self.head_dim)
-        core_attn_out = core_attn_out.reshape(-1, self.head_dim)
-        core_attn_out = self.norm(core_attn_out, z).reshape(t_len, -1)
-
-        output = self.out_proj(core_attn_out.to(hidden_states.dtype))
-        return output
-
-    def forward_mixed(
+    def forward_mixed_261225(
             self,
             hidden_states: torch.Tensor,
     ) -> torch.Tensor:
@@ -330,6 +232,8 @@ class Qwen35GatedDeltaNet(nn.Module):
         batch_size = len(context.cu_seqlens_q) - 1
 
         qkv = self.in_proj_qkv(hidden_states)
+
+
         temp_qkv = []
         for batch_idx in range(batch_size):
             seq_state_ckpt_mapping = context.state_checkpoint_slot_mapping[
@@ -435,12 +339,169 @@ class Qwen35GatedDeltaNet(nn.Module):
         return output
 
 
+    def forward_mixed_261229(
+            self,
+            hidden_states: torch.Tensor,
+    ) -> torch.Tensor:
+        assert self.conv1d_cache is not None
+        assert self.recurrent_state_cache is not None
+        context = get_context()
+        delta_net_cache_slot_ids = context.delta_net_cache_slot_ids
+        t_len, _ = hidden_states.shape
+        batch_size = len(context.cu_seqlens_q) - 1
+        assert len(delta_net_cache_slot_ids) == batch_size
+
+        # 为了 batch 并行
+        every_batch_length = torch.diff(context.cu_seqlens_q)
+        every_batch_length_list = every_batch_length.tolist()
+        state_ckpt_slots = pad_sequence(
+            context.state_checkpoint_slot_mapping.split(every_batch_length_list, dim=0),
+            batch_first=True,
+            padding_value=-1,
+        )
+        # shape [batch_size, max_seq_len]
+
+        qkv = self.in_proj_qkv(hidden_states)
+
+        # 处理卷积，batch 并行
+        with record_function("conv1d multi batch"):
+            qkv_batched = pad_sequence(
+                qkv.split(every_batch_length_list, dim=0),
+                batch_first=True,
+                padding_value=0,
+            )
+            qkv_batched = torch.cat(
+                [
+                    self.conv1d_cache[delta_net_cache_slot_ids],
+                    qkv_batched,
+                ], dim=1
+            )   # shape [batch_size, max_seq_len + 3, qkv_h]
+
+            # 保存 conv1d cache
+            batch_idx = torch.arange(batch_size, device=every_batch_length.device).unsqueeze(1)  # shape [batch_size, 1]
+            cache_idx = every_batch_length.unsqueeze(1) + torch.arange(3, device=every_batch_length.device) # 两者都广播到 [batch_size, 3]
+            self.conv1d_cache[delta_net_cache_slot_ids] = qkv_batched[batch_idx, cache_idx]
+
+            # 保存 conv1d ckpt
+            batch_idx, cache_idx = (state_ckpt_slots >= 0).nonzero(as_tuple=True)   # 直接获取全部需要存的配对坐标
+            cache_token_idx = cache_idx.unsqueeze(1) + torch.arange(1, 4, device=cache_idx.device)
+            self.conv1d_cache[state_ckpt_slots[batch_idx, cache_idx]] = qkv_batched[batch_idx.unsqueeze(1), cache_token_idx]
+
+            qkv_batched = F.conv1d(
+                    qkv_batched.transpose(-1, -2),
+                    self.conv1d.weight,
+                    padding=0,
+                    groups=self.conv1d.groups,
+                )  # [batch_size, qkv_h, max_seq_len]
+            temp = [qkv_batched[batch_idx, :, : seq_len] for batch_idx, seq_len in enumerate(every_batch_length_list)]
+            qkv = torch.cat(temp, dim=-1)
+
+        # TODO
+        #  感觉这一版本还有很多能优化的，比如中间把 batch 拼回去，然后后面又拆成 batch
+        #  或者说还不如下一个版本直接写 Triton 算了
+
+        qkv = F.silu(qkv).transpose(-1, -2)  # [t, h]
+        q, k, v = qkv.float().split([self.qk_size, self.qk_size, self.v_size], dim=-1)
+        q = q.unflatten(-1, (self.num_qk_heads, self.head_dim))
+        k = k.unflatten(-1, (self.num_qk_heads, self.head_dim))
+        v = v.unflatten(-1, (self.num_v_heads, self.head_dim))
+        q = l2norm(q, dim=-1, eps=1e-6) / (self.head_dim ** 0.5)  # qwen 的实现是这样的
+        k = l2norm(k, dim=-1, eps=1e-6)
+
+        a = self.in_proj_a(hidden_states)  # [t, num_v_heads]
+        b = self.in_proj_b(hidden_states).sigmoid()
+
+        rate = self.A_log.float().exp()  # 每个 V 头学到的衰减速率 [num_v_heads]
+        step = F.softplus(a.float() + self.dt_bias)  # 当前 token 的衰减步长 [b, s, num_v_heads]
+        g = -rate * step  # shape [t, num_v_heads]
+        g = g.exp()
+
+        # q, k, v shape [t, num_v_heads, 1, head_dim] 复制 N 份直接对应了 v 头，一次性直接补完 unsqueeze 为了下面方便计算 @ 时候更方便
+        how_many_v_heads_are_assigned_to_one_qk_head = self.num_v_heads // self.num_qk_heads
+        q = q.repeat_interleave(how_many_v_heads_are_assigned_to_one_qk_head, dim=1).unsqueeze(-2)
+        k = k.repeat_interleave(how_many_v_heads_are_assigned_to_one_qk_head, dim=1).unsqueeze(-2)
+        v = v.unsqueeze(-2)
+
+        # 不同 batch 的相同位置的向量并行运算
+        with record_function("state calc multi batch"):
+            q_batched = pad_sequence(
+                q.split(every_batch_length_list, dim=0),
+                batch_first=True,
+                padding_value=0,
+            )
+            k_batched = pad_sequence(
+                k.split(every_batch_length_list, dim=0),
+                batch_first=True,
+                padding_value=0,
+            )
+            v_batched = pad_sequence(
+                v.split(every_batch_length_list, dim=0),
+                batch_first=True,
+                padding_value=0,
+            )
+            # batched qkv shape [batch_size, max_seq_len, num_v_heads, 1, head_dim]
+            decay_batched = pad_sequence(
+                g.split(every_batch_length_list, dim=0),
+                batch_first=True,
+                padding_value=1,
+            )
+            beta_batched = pad_sequence(
+                b.split(every_batch_length_list, dim=0),
+                batch_first=True,
+                padding_value=0,
+            )
+            # decay beta shape [batch_size, max_seq_len, num_v_heads]
+
+            last_recurrent_state = self.recurrent_state_cache[delta_net_cache_slot_ids]
+            # state shape [batch_size, num_v_heads, k_head_dim, v_head_dim]
+
+            core_attn_out = torch.zeros(
+                len(every_batch_length_list),
+                max(every_batch_length_list),
+                self.num_v_heads,
+                self.head_dim,
+                device=hidden_states.device,
+                dtype=torch.float32,
+            )
+            for token_idx in range(max(every_batch_length_list)):
+                with record_function(f"token_idx round {token_idx}"):
+                    # qkv [batch_size, num_v_heads, 1, x_head_dim]
+                    q_vec = q_batched[:, token_idx]
+                    k_vec = k_batched[:, token_idx]
+                    v_vec = v_batched[:, token_idx]
+
+                    # decay beta [batch_size, num_v_heads]
+                    decay = decay_batched[:, token_idx]
+                    beta = beta_batched[:, token_idx]
+
+                    last_recurrent_state = last_recurrent_state * decay.reshape(decay.size(0), -1, 1, 1)  # 自动广播
+                    kv_mem = k_vec @ last_recurrent_state
+                    delta = (v_vec - kv_mem) * beta.reshape(beta.size(0), -1, 1, 1)
+                    last_recurrent_state += k_vec.transpose(-1, -2) @ delta
+                    core_attn_out[:, token_idx] = (q_vec @ last_recurrent_state).squeeze(2)
+                    ckpt_slot = state_ckpt_slots[:, token_idx]  # shape [batch_size]
+                    mask = ckpt_slot >= 0
+                    self.recurrent_state_cache[ckpt_slot[mask]] = last_recurrent_state[mask]
+            self.recurrent_state_cache[delta_net_cache_slot_ids] = last_recurrent_state
+            temp = [core_attn_out[batch, :seq_len] for batch, seq_len in enumerate(every_batch_length_list)]
+            core_attn_out = torch.cat(temp, dim=0)
+
+
+
+        z = self.in_proj_z(hidden_states).reshape(-1, self.head_dim)
+        core_attn_out = core_attn_out.reshape(-1, self.head_dim)
+        core_attn_out = self.norm(core_attn_out, z).reshape(t_len, -1)
+
+        output = self.out_proj(core_attn_out.to(hidden_states.dtype))
+        return output
+
+
     def forward(
             self,
             hidden_states: torch.Tensor,
     ) -> torch.Tensor:
-        return self.forward_mixed(hidden_states)
-
+        with record_function("gdn layer forward"):
+            return self.forward_mixed_261229(hidden_states)
 
 
 
@@ -762,7 +823,7 @@ class Qwen35TextModel(nn.Module):
         return hidden_states
 
 
-    def forward(
+    def forward_profiler(
         self,
         input_ids: torch.LongTensor | None = None,
         position_ids: torch.LongTensor | None = None,
@@ -777,48 +838,47 @@ class Qwen35TextModel(nn.Module):
         hidden_states = inputs_embeds
         position_embeddings = self.rotary_emb(hidden_states, position_ids)
 
-        for i, decoder_layer in enumerate(self.layers[: self.config.num_hidden_layers]):
-            hidden_states = decoder_layer(
-                hidden_states,
-                position_embeddings=position_embeddings,
-            )
 
+        context = get_context()
+        if context.is_warmup:
+            for i, decoder_layer in enumerate(self.layers[: self.config.num_hidden_layers]):
+                hidden_states = decoder_layer(
+                    hidden_states,
+                    position_embeddings=position_embeddings,
+                )
+        else:
+            for i, decoder_layer in enumerate(self.layers[: self.config.num_hidden_layers]):
+                if i == 0:  # delta net layer
+                    with profiler.profile(
+                            activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA],
+                            on_trace_ready=torch.profiler.tensorboard_trace_handler(
+                                f"/home/sail/projects/nano-vllm/logs/{dbg.now_str}/"),
+                    ) as prof:
+                        hidden_states = decoder_layer(
+                            hidden_states,
+                            position_embeddings=position_embeddings,
+                        )
+                else:
+                    hidden_states = decoder_layer(
+                        hidden_states,
+                        position_embeddings=position_embeddings,
+                    )
 
-        # from torch import profiler
-        # from torch.profiler import ProfilerActivity
-        # context = get_context()
-        # if context.is_warmup:
-        #     for i, decoder_layer in enumerate(self.layers[: self.config.num_hidden_layers]):
-        #         hidden_states = decoder_layer(
-        #             hidden_states,
-        #             position_embeddings=position_embeddings,
-        #         )
-        # else:
-        #     now_str = None
-        #     for i, decoder_layer in enumerate(self.layers[: self.config.num_hidden_layers]):
-        #         if i == 0:  # delta net layer
-        #             if not now_str:
-        #                 import datetime
-        #                 now_str = datetime.datetime.now().strftime("%y%m%d-%H%M")
-        #             stage = "prefill" if context.is_prefill else "decode"
-        #             with profiler.profile(
-        #                     activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA],
-        #                     on_trace_ready=torch.profiler.tensorboard_trace_handler(
-        #                         f"/home/sail/projects/nano-vllm/logs/{now_str}/{stage}"),
-        #             ) as prof:
-        #                 hidden_states = decoder_layer(
-        #                     hidden_states,
-        #                     position_embeddings=position_embeddings,
-        #                 )
-        #         else:
-        #             hidden_states = decoder_layer(
-        #                 hidden_states,
-        #                 position_embeddings=position_embeddings,
-        #             )
 
         hidden_states = self.norm(hidden_states)
         return hidden_states
 
+
+    def forward(
+        self,
+        input_ids: torch.LongTensor | None = None,
+        position_ids: torch.LongTensor | None = None,
+    ) -> torch.Tensor:
+        import dbg
+        if dbg.ENABLE_PROFILER:
+            return self.forward_profiler(input_ids, position_ids)
+        else:
+            return self.forward_clean(input_ids, position_ids)
 
 
 class Qwen35ForCausalLM(nn.Module):

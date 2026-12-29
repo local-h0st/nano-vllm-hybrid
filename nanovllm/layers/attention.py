@@ -83,10 +83,11 @@ class Attention(nn.Module):
             k, v = k_cache, v_cache
         o = flash_attn_varlen_func(
             q, k, v,
-            max_seqlen_q=context.max_seqlen_q, cu_seqlens_q=context.cu_seqlens_q,
-            max_seqlen_k=context.max_seqlen_k, cu_seqlens_k=context.cu_seqlens_k,
+            max_seqlen_q=context.max_seqlen_q, cu_seqlens_q=context.cu_seqlens_q.cuda(),
+            max_seqlen_k=context.max_seqlen_k, cu_seqlens_k=context.cu_seqlens_k.cuda(),
             softmax_scale=self.scale, causal=True, block_table=context.block_tables
         )
+        # TODO 这边会引入 cpu-gpu 同步，所以最好是直接写个 gdn 算子，这样这边可以直接传 gpu 上的 tensor 了
         return o
 
     def forward(self, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):
